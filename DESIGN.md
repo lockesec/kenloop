@@ -213,8 +213,11 @@ The rules:
 
 - It does not write your resume or cover letter. After `init` writes the `facts.md` template,
   no command changes that file.
-- It does not scrape sites that have no public posting API.
+- It does not scrape job sites. Boards are read through their public posting APIs; the one
+  exception, iCIMS, has none, so its career site's own search page is read for the listing, and
+  each posting for the schema.org JobPosting data its page embeds.
 - It has no LLM inside. The question bank and the dialogue come from you, or from your
   assistant following [docs/tutor-rules.md](docs/tutor-rules.md) and
   [docs/dialogue-rules.md](docs/dialogue-rules.md).
-- It does not make resume PDFs (`ken print --pdf` renders study printouts only).
+- It does not write resume content. `ken jobs build` compiles the LaTeX resume and letter you
+  wrote into PDFs and checks them; `ken print --pdf` renders study printouts.

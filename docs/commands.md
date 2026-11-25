@@ -790,8 +790,14 @@ The tutor skill that runs this with you, offering branches as it goes, is
 **Who raises a branch, and how well the offers are picked.** A gap can be raised three ways: by
 you, by your assistant in a dialogue, or by the tool from the record. `ken branch SLUG` lists the
 tool's offers: a dialogue's `--broke` or `--next` that names nothing on the syllabus, a dialogue
-taught at hint depth 3 or more, an open question with no concept to land on, and a placement
-miss. Each offer has a key; decide it with `--by tool --source KEY`, and it is not offered again.
+taught at hint depth 3 or more, an open question with no concept to land on, a partial whose
+`--piece` names nothing on the syllabus, the same `--etype` open twice or more on one concept, and a
+placement miss. A single cold miss is not an offer: it is re-taught first. Each offer has a key;
+decide it with `--by tool --source KEY`, and it is not offered again. A second dialogue (or piece)
+on the same concept the same day gets its own key (`...#2`), so deciding one leaves the other open;
+an error-type offer (`etype:CONCEPT:TYPE`) is one per concept and type, ever. If the topic's log or
+placement record has a line that cannot be read, `ken branch SLUG` says NOT EVALUABLE and exits 2
+instead of reporting no offers, and `next` counts the offers as "at least N".
 
 Every decision, including a note and a declined offer, is one row of `branches.jsonl` in the
 home, and `--by` is required, because the ratios are read from it. `ken branch` prints them with

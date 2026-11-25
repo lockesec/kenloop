@@ -90,8 +90,18 @@ def provider_offers(cfg, slug, reached_only=True) -> list:
     return out
 
 
+# Short words that name nothing. Words of two and three letters count (TLS, SQL, API, SGD, L2, dot,
+# log), so the short function words have to be stopped by name or "the" and "of" would match.
+_STOP |= {"an", "as", "at", "be", "by", "do", "eg", "he", "ie", "if", "in", "is", "it", "me", "my", "no", "of",
+          "on", "or", "so", "to", "up", "us", "vs", "we", "all", "and", "any", "are", "but", "can", "did", "etc",
+          "for", "get", "had", "has", "her", "his", "how", "its", "new", "not", "now", "one", "our", "out", "per",
+          "she", "the", "two", "use", "via", "was", "way", "who", "why", "you"}
+
+
 def _words(text: str) -> set:
-    return {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _STOP}
+    """The words of a text that can name a concept: two characters or more with at least one letter
+    (L2, 2d, SQL), never a bare number."""
+    return {w for w in re.findall(r"(?=[a-z0-9]*[a-z])[a-z0-9]{2,}", text.lower()) if w not in _STOP}
 
 
 def _on_syllabus(cons: dict, text: str) -> bool:
@@ -105,16 +115,42 @@ def _on_syllabus(cons: dict, text: str) -> bool:
     return False
 
 
-def candidates(cfg, slug) -> list:
-    """The tool's offers for one topic: [{source, concept, gap, why}], decided ones left out."""
+def _nth(seen: dict, k: tuple) -> str:
+    """The key suffix for the n-th record of one kind on (day, concept): the first is bare, so keys
+    written before the suffix existed still match; later ones are #2, #3. Counted per RECORD, before
+    any offer is filtered, so a gap moved onto the syllabus never shifts a later record's key."""
+    seen[k] = seen.get(k, 0) + 1
+    return f"#{seen[k]}" if seen[k] > 1 else ""
+
+
+def candidates(cfg, slug) -> tuple:
+    """(offers, problems): the tool's offers for one topic, [{source, concept, gap, why}] with the
+    decided ones left out, and every unreadable line of the files they are read from. A damaged
+    line can hide an offer, so a caller never reads an empty list as "nothing to offer" while
+    problems is not empty.
+
+    Offers come from dialogues (--broke/--next naming nothing on the syllabus, an open question
+    with no concept, hint depth 3+), from a partial whose --piece names nothing on the syllabus,
+    from the same --etype open twice or more on one concept (one offer per concept and error type,
+    ever: decided once, it does not come back), and from placement misses. A single cold miss is
+    not an offer: it is re-taught (`reteach`), and a branch asks a different question."""
     cons = L.load_state(cfg, slug)["concepts"]
-    rows, _p = L.read_log(cfg, slug)
-    decided = {r["source"] for r in read(cfg)[0] if r["source"]}
-    out = []
+    rows, problems = L.read_log(cfg, slug)
+    problems = list(problems)
+    b_rows, b_problems = read(cfg)
+    problems += b_problems                   # a decision lost to damage would bring its offer back
+    decided = {r["source"] for r in b_rows if r["source"]}
+    out, seen = [], {}
     for r in rows:
         if r.get("mode") != "dialogue":
+            piece = (r.get("piece") or "").strip()
+            if piece and r.get("result") == "partial":
+                key = f"piece:{r['date']}:{r['concept']}" + _nth(seen, ("piece", r["date"], r["concept"]))
+                if not _on_syllabus(cons, piece):
+                    out.append({"source": key, "concept": r["concept"], "gap": piece,
+                                "why": "a partial lacked a piece that names nothing on the syllabus"})
             continue
-        key = f"dialogue:{r['date']}:{r['concept']}"
+        key = f"dialogue:{r['date']}:{r['concept']}" + _nth(seen, ("dialogue", r["date"], r["concept"]))
         for field in ("broke", "next"):
             text = r.get(field, "")
             if text and not _on_syllabus(cons, text):
@@ -129,15 +165,27 @@ def candidates(cfg, slug) -> list:
             out.append({"source": f"{key}:hint", "concept": r["concept"],
                         "gap": f"taught at hint depth {r['hint_depth']}: a piece of it may be missing",
                         "why": "the dialogue needed the answer told"})
+    for cid, c in cons.items():
+        by_type = {}
+        for _i, e in L.open_errors(c):
+            et = L.etype_of(e)
+            if et and et != "other":         # "other" is a catch-all, not one class of error
+                by_type.setdefault(et, []).append(e)
+        for et, errs in by_type.items():
+            if len(errs) >= 2:
+                out.append({"source": f"etype:{cid}:{et}", "concept": cid,
+                            "gap": f"{len(errs)} open {et} errors; latest: {L.signature(errs[-1])[:90]}",
+                            "why": "the same kind of error twice: a piece under it may be missing"})
     from . import onramp as O                 # the scale is the on-ramp's; read only
-    p_rows, _pp = O.read(cfg, slug)
+    p_rows, p_problems = O.read(cfg, slug)
+    problems += p_problems
     for r in p_rows:
         if r["result"] == "miss":
             out.append({"source": f"placement:{r['date']}:rung{r['rung']}", "concept": "",
                         "gap": f"placement missed rung {r['rung']} ({r.get('domain', '')}): {r['answer'][:90]}",
                         "why": "a missed rung: are its pieces on the syllabus?"})
     out += provider_offers(cfg, slug)
-    return [c for c in out if c["source"] not in decided]
+    return [c for c in out if c["source"] not in decided], problems
 
 
 def _studied(cfg, r) -> bool:
@@ -185,9 +233,11 @@ def predictions(cfg, rows) -> dict:
 
 def report(cfg, slug=None) -> int:
     rows, problems = read(cfg)
+    src_problems = []                         # the topic's own record: log.jsonl and the on-ramp
     if slug:
         L.need_topic(cfg, slug)
-        cands = candidates(cfg, slug)
+        cands, c_problems = candidates(cfg, slug)
+        src_problems = [p for p in c_problems if p not in problems]
         print(f"branch: {L.load_config(cfg, slug).get('title', slug)}")
         if cands:
             print(f"  the tool's offers ({len(cands)}), from the record:")
@@ -197,6 +247,8 @@ def report(cfg, slug=None) -> int:
                 print(f"      ({c['why']})")
             print(f"  decide one: {H.PROG} branch {slug} CONCEPT \"DOMAIN :: NAME :: DESC\" --by tool --source KEY"
                   f" [--before | --topic NEW]\n            or --note \"...\" / --decline \"...\" with --by tool --source KEY")
+        elif src_problems:
+            print("  the tool's offers cannot be listed in full: its record is damaged (below)")
         else:
             print("  the tool has no open offers for this topic")
         rows = [r for r in rows if r["topic"] == slug]
@@ -216,8 +268,10 @@ def report(cfg, slug=None) -> int:
     for prov in PROVIDERS.values():
         for line in prov.report(cfg, rows, slug):
             print(line)
+    if src_problems:
+        print(f"NOT EVALUABLE {len(src_problems)} unreadable line(s) in the topic's record (first: "
+              f"{src_problems[0]}); the offers above may be missing some")
     if problems:
         print(f"NOT EVALUABLE {len(problems)} unreadable line(s) in branches.jsonl (first: {problems[0]}); "
               "the counts above may be missing some")
-        return NOT_EVALUABLE
-    return OK
+    return NOT_EVALUABLE if problems or src_problems else OK

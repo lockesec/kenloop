@@ -6,6 +6,12 @@
 "re-teach first" in the stored state, so state written by an older ken reads as drift (exit 3) until it
 is rebuilt from the log.
 
+- **The tool offers branches from quiz records, not only dialogues.** A partial whose `--piece` names
+  nothing on the syllabus, and the same `--etype` open twice on one concept, are now offers; a single
+  miss is still only re-taught. Short names (TLS, SQL, L2, SVD, dot) now count as named on the
+  syllabus, so they are no longer offered as gaps. Two dialogues on one concept in one day get their
+  own keys (`#2`), so deciding the first no longer hides the second. A damaged `log.jsonl` or
+  `placement.jsonl` makes `ken branch SLUG` NOT EVALUABLE (exit 2) where it used to say "no open offers".
 - **iCIMS boards.** `{board = "icims", org = "acme", host = "careers-acme.icims.com"}` reads an iCIMS
   career site's own search page (iCIMS has no public posting API), searched with your search words and
   read page by page to its "Page X of Y"; a posting's date, location and text come from the schema.org

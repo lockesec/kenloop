@@ -358,13 +358,16 @@ def _rule_study(c) -> None:
     # then a piece of a concept, then by rung. It never moves credit, only what is asked next.
     # [next] intent_rank (default off): at the same kind, an `understand` idea before a `pass` one.
     by_intent = bool((cfg.raw.get("next") or {}).get("intent_rank", False))
-    ready, offers = [], 0
+    ready, offers, offers_damaged = [], 0, []
     for t in active:
         try:
             cons = L.load_state(cfg, t)["concepts"]
             g = SG.build(cfg, t, events)
             bank = L.load_bank(cfg, t)
-            offers += len(B.candidates(cfg, t))
+            cands, c_problems = B.candidates(cfg, t)
+            offers += len(cands)
+            if c_problems:
+                offers_damaged.append(t)
         except (NotEvaluable, UsageError):
             continue
         for i, n in enumerate(SG.frontier(g)):
@@ -380,12 +383,20 @@ def _rule_study(c) -> None:
         if n.mark in ("problem", "fuzzy"):
             how += f"; you marked it {n.mark}"
         argv = _cl("quiz", t, "--concept", n.cid, "--interactive") if banked else _cl("talk", t, n.cid)
-        add("study", "fired", f"{len(ready)} concept(s) ready to study" + (f"; {offers} branch offer(s) waiting "
-                                                                           "(`ken branch SLUG`)" if offers else ""),
+        add("study", "fired", f"{len(ready)} concept(s) ready to study" + _offers_note(offers, offers_damaged),
             argv, f"{n.cid} in {t}: {how}" + ("" if banked else " (no banked question: a dialogue first)"))
     else:
         add("study", "not fired", "nothing on the study graph is ready and unclimbed"
-            + (f"; {offers} branch offer(s) waiting (`ken branch SLUG`)" if offers else ""))
+            + _offers_note(offers, offers_damaged))
+
+
+def _offers_note(offers: int, damaged: list) -> str:
+    """The branch offers waiting. A topic whose record is damaged may hide offers, so its count is
+    a floor and says so, never a plain number (and never silence on zero)."""
+    if damaged:
+        return (f"; at least {offers} branch offer(s) waiting, NOT EVALUABLE in {', '.join(damaged)} "
+                "(damaged record: `ken branch SLUG` names the line)")
+    return f"; {offers} branch offer(s) waiting (`ken branch SLUG`)" if offers else ""
 
 
 def _rule_seed(c) -> None:
