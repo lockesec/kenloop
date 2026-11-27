@@ -213,6 +213,8 @@ def _check_assessment(r: dict) -> None:
             raise ValueError(f"area score {a['score']!r} is not a percent")
     if r.get("overall") is not None and not isinstance(r["overall"], int):
         raise ValueError("overall is not a whole number")
+    if r.get("note") is not None and not isinstance(r["note"], str):
+        raise ValueError("note is not text")
 
 
 def _parse_area(spec: str, domains: set) -> dict:
@@ -234,7 +236,7 @@ def _parse_area(spec: str, domains: set) -> dict:
     return {"domains": names, "score": score}
 
 
-def record_assessment(cfg, slug, source, areas, on=None, overall=None) -> int:
+def record_assessment(cfg, slug, source, areas, on=None, overall=None, note=None) -> int:
     L.need_topic(cfg, slug)
     if not (source or "").strip() or not areas:
         raise UsageError("recording an assessment needs --source and at least one --area DOMAIN=PERCENT")
@@ -252,7 +254,8 @@ def record_assessment(cfg, slug, source, areas, on=None, overall=None) -> int:
         raise UsageError(f"--overall {overall} is not 0-100")
     parsed = [_parse_area(a, domains) for a in areas]
     row = {"date": day.isoformat(), "source": source.strip(), "areas": parsed,
-           **({"overall": overall} if overall is not None else {})}
+           **({"overall": overall} if overall is not None else {}),
+           **({"note": note.strip()} if (note or "").strip() else {})}
     LG.append(L.tdir(cfg, slug) / LEDGER, row, _check_assessment)
     print(f"{slug}: assessment from {row['source']} on {row['date']} recorded ({len(parsed)} area(s)); "
           "it never moves credit")
@@ -273,6 +276,8 @@ def show_assessments(cfg, slug) -> int:
     print(f"{slug}: outside assessment {last['source']} on {last['date']}"
           + (f", overall {last['overall']}%" if last.get("overall") is not None else "")
           + (f" ({len(rows)} on record)" if len(rows) > 1 else ""))
+    if last.get("note"):
+        print(f"  note: {last['note']}")
     cons = {k: c for k, c in L.load_state(cfg, slug)["concepts"].items() if c.get("scope", "exam") == "exam"}
     print(f"  {'AREA':<40}{'OUTSIDE':<9}{'RECORD':<26}VERDICT")
     for a in last["areas"]:
@@ -314,7 +319,9 @@ def commands(groups) -> None:
                    help="DOMAIN[,DOMAIN]=PERCENT, once per area the assessment scored")
     a.add_argument("--overall", type=int, help="the overall percent, if it gave one")
     a.add_argument("--on", help="the day you took it, YYYY-MM-DD (default today)")
-    a.set_defaults(run=lambda cfg, ns: (record_assessment(cfg, ns.slug, ns.source, ns.area, ns.on, ns.overall)
+    a.add_argument("--note", help="how far to trust it, e.g. 'several answers guessed from context'")
+    a.set_defaults(run=lambda cfg, ns: (record_assessment(cfg, ns.slug, ns.source, ns.area, ns.on, ns.overall,
+                                                          ns.note)
                                         if ns.area or ns.source else show_assessments(cfg, ns.slug)))
     a = cs.add_parser("exam-date", help="show, set or clear a topic's exam date")
     a.add_argument("slug")

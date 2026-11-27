@@ -92,3 +92,12 @@ def test_the_cli_records_and_shows(home, cert, capsys):
 def test_a_damaged_row_reads_not_evaluable(cfg, cert, capsys):
     (cert / "assessments.jsonl").write_text('{"date": "x"}\n')
     assert certs.show_assessments(cfg, "cert") == NOT_EVALUABLE
+
+
+def test_a_note_is_kept_and_shown(home, cert, capsys):
+    code, _ = run(home, "cert", "assessment", "cert", "--source", "MS PA", "--area", "net=67",
+                  "--note", "several answers guessed from context", capsys=capsys)
+    assert code == 0
+    code, out = run(home, "cert", "assessment", "cert", capsys=capsys)
+    assert "note: several answers guessed from context" in out.out
+    assert '"note": "several answers guessed from context"' in (cert / "assessments.jsonl").read_text()
