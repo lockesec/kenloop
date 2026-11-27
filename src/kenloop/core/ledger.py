@@ -38,6 +38,8 @@ LEDGERS = (
     Ledger("placement.jsonl", "topic", "placement answers on the topic's scale"),
     Ledger("recall.jsonl", "topic", "what you listed when recalling a concept's pieces"),
     Ledger("renames.jsonl", "topic", "concept renames, so history follows a renamed concept", strict=True),
+    Ledger("moves.jsonl", "topic", "concepts moved to another topic, so replay here skips their carried rows",
+           strict=True),
     Ledger("promotions.jsonl", "topic", "interest concepts promoted to job skills, and revoked", strict=True),
     Ledger("assessments.jsonl", "topic", "outside assessments of a cert topic (a vendor practice test), per area: "
            "a second rater for the tutor's marks (never evidence)"),

@@ -52,6 +52,8 @@ ken map [SLUG]                            concepts as wholes and their pieces, b
                                           waiting (and on what); then the frontier, what is ready to study
 ken rename SLUG OLD NEW                   after renaming a concept's syllabus line: its history, links,
                                           bank section and note follow the new id (the log is not rewritten)
+ken move SLUG CONCEPT TO [--domain D]     a concept and its history to another topic: rows copied there with
+                                          moved_from, a moves.jsonl row here; neither log is rewritten
 ken validate [SLUG]                       the syllabus, bank, links and log: exit 1 on failures, 2 if a log
                                           row is damaged
 
@@ -681,7 +683,7 @@ topics/<slug>/   topic.json (title, goal, origin, outlets, deadline, complete, i
                  dialogues/ (transcripts; .graded/ keeps each as it was graded), foundations/ (notes),
                  placement.jsonl (where you start on the scale; no credit), recall.jsonl (pieces
                  recalled), marks.jsonl (how ideas feel to you; never evidence), assessments.jsonl (outside practice
-                 assessments per area, a second rater; never evidence), renames.jsonl (concept renames), promotions.jsonl (interest concepts
+                 assessments per area, a second rater; never evidence), renames.jsonl (concept renames), moves.jsonl (concepts moved to another topic), promotions.jsonl (interest concepts
                  promoted to job skills), tutor.md (tutor notes on this topic; never evidence)
 asks.jsonl       your questions and their rungs (append-only, like a topic's log)
 branches.jsonl   every gap found mid-study, who raised it and what became of it (append-only)
@@ -787,6 +789,15 @@ warns about it). Rename the line, then `ken rename SLUG OLD NEW`: a row in `rena
 old id, replay reads the history under the new one, and the links in `syllabus.md`, the bank's
 `## <id>` heading and the foundations note follow. It refuses when the new id already has a
 history of its own: two histories are not merged.
+
+**Moving a concept to another topic.** When a concept belongs elsewhere (a cert topic's depth
+on-ramps given a topic of their own), `ken move SLUG CONCEPT TO [--domain D]` copies its log rows
+onto the end of TO's log under the new id, each carrying `moved_from`, and appends a `moves.jsonl`
+row here, so replay here skips them and readers across topics (branches, the trail, questions)
+follow it. Neither log is rewritten. The line goes over without its `scope:` and `rung:` (both
+relative to this topic) and without links to concepts left behind; links here that named it are
+dropped and listed. Its bank section and foundations note move; transcripts are copied, so this
+topic's old rows still point at their evidence. Create TO first (`ken plan TO`).
 
 The tutor skill that runs this with you, offering branches as it goes, is
 [skills/ken-tutor](../skills/ken-tutor/SKILL.md).

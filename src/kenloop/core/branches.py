@@ -223,8 +223,8 @@ def predictions(cfg, rows) -> dict:
     for r in made:
         if r["topic"] not in L.topics(cfg):
             continue
-        cid = L.canonical(r["target"], L.renames(cfg, r["topic"]))
-        m = "problem" if cid in M.overruled(cfg, r["topic"]) else M.current(cfg, r["topic"]).get(cid)
+        topic, cid = L.locate(cfg, r["topic"], r["target"])
+        m = "problem" if cid in M.overruled(cfg, topic) else M.current(cfg, topic).get(cid)
         if m:
             graded += 1
             right += (m in ("problem", "fuzzy")) == (r["predict"] == "problem")

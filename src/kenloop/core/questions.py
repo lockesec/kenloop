@@ -63,7 +63,8 @@ def _verdict(problems) -> int:
 
 def _badge(cfg, topic, cid) -> str:
     try:
-        c = L.load_state(cfg, topic)["concepts"].get(L.canonical(cid, L.renames(cfg, topic)))
+        topic, cid = L.locate(cfg, topic, cid)
+        c = L.load_state(cfg, topic)["concepts"].get(cid)
     except (NotEvaluable, UsageError):
         return "gone"
     return L.badge(c) if c else "gone"

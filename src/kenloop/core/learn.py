@@ -779,6 +779,36 @@ def renames(cfg, slug) -> dict:
     return {r["from"]: r["to"] for r in LG.read(tdir(cfg, slug) / "renames.jsonl", _check_rename)[0]}
 
 
+def _check_move(r) -> None:
+    H.iso_date(r["date"])
+    for k in ("from", "to_topic", "to"):
+        if not isinstance(r.get(k), str) or not r[k]:
+            raise ValueError(f"a move row needs {k}")
+
+
+def moves(cfg, slug) -> dict:
+    """{concept id (current name in this topic): (topic, id there)}, from the topic's append-only
+    moves.jsonl (written by `move`). STRICT, like renames: read in part, a moved concept's rows
+    would replay here as well as in the topic it went to."""
+    from . import ledger as LG
+    rows = LG.read(tdir(cfg, slug) / "moves.jsonl", _check_move)[0]
+    return {r["from"]: (r["to_topic"], r["to"]) for r in rows}
+
+
+def locate(cfg, topic: str, cid: str) -> tuple:
+    """(topic, id) where a concept logged as `cid` in `topic` lives now: renames, then moves to
+    another topic, followed in order; a loop is stopped."""
+    seen = set()
+    while (topic, cid) not in seen:
+        seen.add((topic, cid))
+        cid = canonical(cid, renames(cfg, topic))
+        went = moves(cfg, topic).get(cid)
+        if not went:
+            break
+        topic, cid = went
+    return topic, cid
+
+
 def canonical(cid: str, mapping: dict) -> str:
     """A logged concept id under its current name: renames followed in order, a loop stopped."""
     seen = set()
@@ -805,6 +835,11 @@ def replay(cfg, slug, state) -> tuple:
         rows = [dict(r, concept=canonical(r["concept"], names)) for r in rows]
         for old in names:
             new["concepts"].pop(old, None)
+    gone = moves(cfg, slug)
+    if gone:              # history carried to another topic replays there (copied rows), never here
+        rows = [r for r in rows if r["concept"] not in gone]
+        for cid in gone:
+            new["concepts"].pop(cid, None)
     ordered = sorted(rows, key=lambda r: r["date"])
     for r, rep in zip(ordered, repeats(ordered)):
         c = new["concepts"].get(r["concept"])

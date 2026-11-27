@@ -110,7 +110,8 @@ def stack(cfg) -> list:
     steps: list = []
     for r in LG.read(_trail_path(cfg), _check_trail)[0]:
         if r["event"] == "down":
-            steps.append({**r, "concept": L.canonical(r["concept"], L.renames(cfg, r["topic"]))})
+            topic, cid = L.locate(cfg, r["topic"], r["concept"])
+            steps.append({**r, "topic": topic, "concept": cid})
         elif steps:
             steps.pop()
     return steps

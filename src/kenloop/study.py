@@ -109,6 +109,10 @@ def _rename(cfg, ns) -> int:
     return L.rename(cfg, ns.slug, ns.old, ns.new)
 
 
+def _move(cfg, ns) -> int:
+    return L.move(cfg, ns.slug, ns.concept, ns.to, ns.domain)
+
+
 def _rebuild(cfg, ns) -> int:
     return L.rebuild(cfg, ns.slug, ns.check, ns.skip_damaged)
 
@@ -143,6 +147,7 @@ HANDLERS = {
         "recall": _recall,
         "map": _map,
         "rename": _rename,
+        "move": _move,
         "rebuild": _rebuild,
         "brief": _brief,
         "validate": _validate,
@@ -273,6 +278,11 @@ def commands(groups) -> None:
     a.add_argument("slug")
     a.add_argument("old", help="the concept id the log knows it by")
     a.add_argument("new", help="its id now (domain:name) in syllabus.md")
+    a = ls.add_parser("move", help="move a concept with its history to another topic (neither log is rewritten)")
+    a.add_argument("slug")
+    a.add_argument("concept")
+    a.add_argument("to", help="the topic it moves to (create it first with `plan`)")
+    a.add_argument("--domain", help="its domain there (default: the one it has here)")
     a = ls.add_parser("rebuild", help="re-derive state from the log (--check: exit 3 on drift)")
     a.add_argument("slug")
     a.add_argument("--check", action="store_true")
