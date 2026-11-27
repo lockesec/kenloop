@@ -143,7 +143,7 @@ ken jobs check-claims resumes/resume.md       # check claims against facts.md
 `jobs digest` is made for a daily run and leads with what is new since yesterday. Boards,
 keyword packs and what the claim check can and cannot see: [the job search](docs/commands.md#the-job-search).
 
-**Exams.** `ken cert exam-date TOPIC --set YYYY-MM-DD` schedules reviews before an exam.
+**Exams.** `ken cert exam-date TOPIC --set YYYY-MM-DD` schedules reviews before an exam. `ken cert assessment TOPIC --source ... --area DOMAIN=PCT` keeps a vendor's practice test beside your own record, so a tutor's marks get a second rater.
 `ken cert exam TOPIC` runs a practice exam from your question bank; misses guide further study.
 After you pass, `ken settings TOPIC --keep-studying on` keeps the material on the schedule.
 

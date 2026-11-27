@@ -39,6 +39,8 @@ LEDGERS = (
     Ledger("recall.jsonl", "topic", "what you listed when recalling a concept's pieces"),
     Ledger("renames.jsonl", "topic", "concept renames, so history follows a renamed concept", strict=True),
     Ledger("promotions.jsonl", "topic", "interest concepts promoted to job skills, and revoked", strict=True),
+    Ledger("assessments.jsonl", "topic", "outside assessments of a cert topic (a vendor practice test), per area: "
+           "a second rater for the tutor's marks (never evidence)"),
     Ledger("marks.jsonl", "topic", "how an idea feels to you: problem, fuzzy, solid (last row wins; never evidence)"),
     Ledger("asks.jsonl", "home", "questions you asked and the rungs built under them"),
     Ledger("branches.jsonl", "home", "every branch decision: piece, before, topic, note, declined"),

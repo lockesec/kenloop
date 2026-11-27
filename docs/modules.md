@@ -57,7 +57,7 @@ import the career sidecar. A module may read anything the kernel exposes.
 | `kenloop.journal` | `ken close`, `ken sessions`: the session journal (sessions.jsonl), never evidence |
 | `kenloop.printout` | `ken print`: a topic's reference sheet and session printouts rendered as pages, never evidence |
 | `kenloop.gaps` | `ken gap`, `ken gaps`: misses the teaching caused (tutor_gaps.jsonl), never evidence about the learner |
-| `kenloop.certs` | `ken cert exam`, `passed`, `exam-date`: a cert: a topic studied toward an exam date |
+| `kenloop.certs` | `ken cert exam`, `passed`, `exam-date`, `assessment`: a cert: a topic studied toward an exam date; an outside practice assessment as the second rater (assessments.jsonl) |
 | `kenloop.career.promote` | `ken jobs promote`: an interest concept put forward as a job skill (promotions.jsonl) |
 
 `cli.py` keeps only the program's own verbs (`init`, `next`, `doctor`) and the `jobs` group; every

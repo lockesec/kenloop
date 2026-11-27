@@ -15,6 +15,7 @@ import datetime as _dt
 from .core import fsrs
 from .core import home as H
 from .core import learn as L
+from .core import ledger as LG
 from .core.errors import NOT_EVALUABLE, OK, NotEvaluable, UsageError
 
 
@@ -189,6 +190,109 @@ def passed(cfg, slug, on=None, emit=False, clear=False) -> int:
     return OK
 
 
+# ---- outside assessments (XB-CC-310.b) ------------------------------------------------------
+# A vendor's practice assessment is written by the people who write the exam, so it is the
+# second rater for the tutor's own marks. It never moves concept credit: it says whether the
+# tutor's picture of where the learner stands agrees with someone who does not share it.
+
+LEDGER = "assessments.jsonl"
+DISAGREE_POINTS = 30    # outside percent vs the record's percent; at least this far apart is named
+MIN_ATTEMPTS = 3        # fewer answers in an area than this and the record has no percent to compare
+
+
+def _check_assessment(r: dict) -> None:
+    H.iso_date(r["date"])
+    if not isinstance(r["source"], str) or not r["source"].strip():
+        raise ValueError("an assessment names no source")
+    if not r["areas"]:
+        raise ValueError("an assessment has no areas")
+    for a in r["areas"]:
+        if not a["domains"] or not all(isinstance(d, str) and d for d in a["domains"]):
+            raise ValueError("an area names no domain")
+        if not isinstance(a["score"], int) or not 0 <= a["score"] <= 100:
+            raise ValueError(f"area score {a['score']!r} is not a percent")
+    if r.get("overall") is not None and not isinstance(r["overall"], int):
+        raise ValueError("overall is not a whole number")
+
+
+def _parse_area(spec: str, domains: set) -> dict:
+    """DOMAIN[,DOMAIN...]=PERCENT. One vendor area may cover several syllabus domains."""
+    left, eq, right = spec.rpartition("=")
+    if not eq or not left.strip():
+        raise UsageError(f"--area {spec!r}: write DOMAIN=PERCENT (domains comma-separated)")
+    try:
+        score = int(right.strip().rstrip("%"))
+    except ValueError as e:
+        raise UsageError(f"--area {spec!r}: {right!r} is not a whole percent") from e
+    if not 0 <= score <= 100:
+        raise UsageError(f"--area {spec!r}: {score} is not 0-100")
+    names = [d.strip() for d in left.split(",") if d.strip()]
+    unknown = [d for d in names if d not in domains]
+    if unknown:
+        raise UsageError(f"--area {spec!r}: no such domain {', '.join(unknown)} (the topic's domains: "
+                         f"{', '.join(sorted(domains))})")
+    return {"domains": names, "score": score}
+
+
+def record_assessment(cfg, slug, source, areas, on=None, overall=None) -> int:
+    L.need_topic(cfg, slug)
+    if not (source or "").strip() or not areas:
+        raise UsageError("recording an assessment needs --source and at least one --area DOMAIN=PERCENT")
+    cons = L.load_state(cfg, slug)["concepts"]
+    domains = {c.get("domain", "") for c in cons.values() if c.get("scope", "exam") == "exam"} - {""}
+    if not domains:
+        raise NotEvaluable(f"{slug} has no exam-scope concepts: an assessment has nothing to map onto")
+    try:
+        day = H.iso_date(on) if on else H.today()
+    except ValueError as e:
+        raise UsageError(f"--on {on!r} is not YYYY-MM-DD") from e
+    if day > H.today():
+        raise UsageError(f"--on {on} is in the future")
+    if overall is not None and not 0 <= overall <= 100:
+        raise UsageError(f"--overall {overall} is not 0-100")
+    parsed = [_parse_area(a, domains) for a in areas]
+    row = {"date": day.isoformat(), "source": source.strip(), "areas": parsed,
+           **({"overall": overall} if overall is not None else {})}
+    LG.append(L.tdir(cfg, slug) / LEDGER, row, _check_assessment)
+    print(f"{slug}: assessment from {row['source']} on {row['date']} recorded ({len(parsed)} area(s)); "
+          "it never moves credit")
+    return show_assessments(cfg, slug)
+
+
+def show_assessments(cfg, slug) -> int:
+    """The latest outside score per domain beside what the study record says about it."""
+    L.need_topic(cfg, slug)
+    rows, problems = LG.read(L.tdir(cfg, slug) / LEDGER, _check_assessment)
+    for p in problems:
+        print(f"NOT EVALUABLE row: {p}")
+    if not rows:
+        print(f"{slug}: no outside assessment recorded (`{H.PROG} cert assessment {slug} --source ... "
+              f"--area DOMAIN=PERCENT`)")
+        return NOT_EVALUABLE if problems else OK
+    last = rows[-1]
+    print(f"{slug}: outside assessment {last['source']} on {last['date']}"
+          + (f", overall {last['overall']}%" if last.get("overall") is not None else "")
+          + (f" ({len(rows)} on record)" if len(rows) > 1 else ""))
+    cons = {k: c for k, c in L.load_state(cfg, slug)["concepts"].items() if c.get("scope", "exam") == "exam"}
+    print(f"  {'AREA':<40}{'OUTSIDE':<9}{'RECORD':<26}VERDICT")
+    for a in last["areas"]:
+        mine = [c for c in cons.values() if c.get("domain") in a["domains"]]
+        att = sum(c.get("attempts", 0) for c in mine)
+        right = sum(c.get("correct", 0) for c in mine)
+        touched = sum(1 for c in mine if c.get("attempts", 0))
+        if att < MIN_ATTEMPTS:
+            rec, verdict = f"{touched}/{len(mine)} touched, {att} ans", "UNMEASURED by the record"
+        else:
+            pct = round(100 * right / att)
+            rec = f"{pct}% of {att} ({touched}/{len(mine)})"
+            verdict = (("DISAGREE: outside higher" if a["score"] > pct else "DISAGREE: outside lower")
+                       if abs(a["score"] - pct) >= DISAGREE_POINTS else "agree")
+        print(f"  {','.join(a['domains']):<40}{str(a['score']) + '%':<9}{rec:<26}{verdict}")
+    print("  the outside score is the second rater: where they disagree, trust neither until a "
+          "practice exam at exam level settles it")
+    return NOT_EVALUABLE if problems else L.log_verdict(cfg, slug)
+
+
 def commands(groups) -> None:
     from .core import args as A
     c = groups[""].add_parser("cert", help="study toward an exam: practice exams and the exam date")
@@ -203,6 +307,15 @@ def commands(groups) -> None:
     a.add_argument("--emit", action="store_true", help="print a block to paste into facts.md")
     a.add_argument("--clear", action="store_true", help="forget the pass: the topic goes back on the schedule")
     a.set_defaults(run=lambda cfg, ns: passed(cfg, ns.slug, ns.on, ns.emit, ns.clear))
+    a = cs.add_parser("assessment", help="record or show an outside (vendor) practice assessment, per area")
+    a.add_argument("slug")
+    a.add_argument("--source", help="who wrote it, e.g. 'Microsoft Practice Assessment'")
+    a.add_argument("--area", action="append", default=[],
+                   help="DOMAIN[,DOMAIN]=PERCENT, once per area the assessment scored")
+    a.add_argument("--overall", type=int, help="the overall percent, if it gave one")
+    a.add_argument("--on", help="the day you took it, YYYY-MM-DD (default today)")
+    a.set_defaults(run=lambda cfg, ns: (record_assessment(cfg, ns.slug, ns.source, ns.area, ns.on, ns.overall)
+                                        if ns.area or ns.source else show_assessments(cfg, ns.slug)))
     a = cs.add_parser("exam-date", help="show, set or clear a topic's exam date")
     a.add_argument("slug")
     g = a.add_mutually_exclusive_group()

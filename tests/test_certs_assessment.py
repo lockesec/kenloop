@@ -1,0 +1,94 @@
+"""Outside assessments (XB-CC-310.b): a vendor practice test is the second rater for the record."""
+import json
+
+import pytest
+
+from kenloop import certs
+from kenloop.core import learn as L
+from kenloop.core.errors import NOT_EVALUABLE, UsageError
+
+from conftest import run
+
+SYLLABUS = """# Cert
+
+## Concepts
+- net :: Ports :: well-known port numbers
+- net :: Protocols :: what runs over TCP and UDP
+- crypto :: Hashing :: one-way functions
+- crypto :: History :: why ciphers broke :: scope:depth
+- cloud :: Regions :: where it runs
+"""
+
+
+@pytest.fixture
+def cert(cfg, home):
+    L.plan(cfg, "cert")
+    (home / "topics" / "cert" / "syllabus.md").write_text(SYLLABUS)
+    L.sync(cfg, "cert", quiet=True)
+    return home / "topics" / "cert"
+
+
+def _line(out, area):
+    return next(x for x in out.splitlines() if x.strip().startswith(area))
+
+
+def test_record_then_show_names_agreement_disagreement_and_absence(cfg, cert, capsys):
+    for _ in range(3):
+        L.record(cfg, "cert", "net:ports", "miss", quiet=True)          # record says net is 0%
+    for r in ("ok", "ok", "partial"):
+        L.record(cfg, "cert", "crypto:hashing", r, quiet=True)
+    capsys.readouterr()
+    assert certs.record_assessment(cfg, "cert", "Vendor practice", ["net=90", "crypto=70", "cloud=40"],
+                                   overall=66) == 0
+    out = capsys.readouterr().out
+    assert "overall 66%" in out
+    assert "DISAGREE: outside higher" in _line(out, "net")               # 90 vs 0
+    assert "agree" in _line(out, "crypto") and "DISAGREE" not in _line(out, "crypto")
+    assert "UNMEASURED by the record" in _line(out, "cloud")              # never read as 0% weak
+    row = json.loads((cert / "assessments.jsonl").read_text().splitlines()[0])
+    assert row["areas"][0] == {"domains": ["net"], "score": 90} and row["source"] == "Vendor practice"
+
+
+def test_it_never_moves_credit(cfg, cert):
+    before = L.load_state(cfg, "cert")["concepts"]
+    certs.record_assessment(cfg, "cert", "Vendor", ["net,crypto=100"])
+    assert L.load_state(cfg, "cert")["concepts"] == before
+
+
+@pytest.mark.parametrize("area, why", [
+    ("net", "DOMAIN=PERCENT"), ("net=abc", "not a whole percent"), ("net=101", "not 0-100"),
+    ("nope=50", "no such domain"), ("=50", "DOMAIN=PERCENT"),
+])
+def test_a_bad_area_is_a_usage_error_naming_the_fix(cfg, cert, area, why):
+    with pytest.raises(UsageError, match=why):
+        certs.record_assessment(cfg, "cert", "Vendor", [area])
+    assert not (cert / "assessments.jsonl").exists()
+
+
+def test_a_depth_domain_is_not_an_assessment_area(cfg, home):
+    L.plan(cfg, "d")
+    (home / "topics" / "d" / "syllabus.md").write_text("# D\n\n## Concepts\n- deep :: X :: y :: scope:depth\n"
+                                                         "- exam :: Z :: w\n")
+    L.sync(cfg, "d", quiet=True)
+    with pytest.raises(UsageError, match="no such domain deep"):
+        certs.record_assessment(cfg, "d", "Vendor", ["deep=50"])
+
+
+def test_source_without_area_is_refused_and_nothing_shown_says_how(cfg, home, cert, capsys):
+    with pytest.raises(UsageError, match="--source and at least one --area"):
+        certs.record_assessment(cfg, "cert", "Vendor", [])
+    assert certs.show_assessments(cfg, "cert") == 0
+    assert "no outside assessment recorded" in capsys.readouterr().out
+
+
+def test_the_cli_records_and_shows(home, cert, capsys):
+    code, _ = run(home, "cert", "assessment", "cert", "--source", "MS PA", "--area", "net=80%",
+                  "--area", "cloud=50", "--on", "2026-01-02", capsys=capsys)
+    assert code == 0
+    code, out = run(home, "cert", "assessment", "cert", capsys=capsys)
+    assert code == 0 and "MS PA on 2026-01-02" in out.out and "80%" in out.out
+
+
+def test_a_damaged_row_reads_not_evaluable(cfg, cert, capsys):
+    (cert / "assessments.jsonl").write_text('{"date": "x"}\n')
+    assert certs.show_assessments(cfg, "cert") == NOT_EVALUABLE

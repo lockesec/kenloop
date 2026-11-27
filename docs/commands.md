@@ -122,6 +122,9 @@ ken jobs gaps                             demand buckets, and which are planned
 ken cert exam SLUG [--n N]                a practice exam: questions drawn across domains by size
 ken cert exam-date SLUG [--set YYYY-MM-DD | --clear]   reviews land before it; adds or removes the cert outlet
 ken cert passed SLUG [--on YYYY-MM-DD] [--emit|--clear] record a passed exam (topic complete, off next/due); prints its ## Held line
+ken cert assessment SLUG [--source S --area DOMAIN[,DOMAIN]=PCT ... [--overall PCT] [--on YYYY-MM-DD]]
+                                                    record (or, bare, show) a vendor practice assessment per area,
+                                                    beside what the record says: agree, DISAGREE, or UNMEASURED; never credit
 ```
 
 
@@ -677,7 +680,8 @@ topics/<slug>/   topic.json (title, goal, origin, outlets, deadline, complete, i
                  whether it was asked because it was due), concepts.json (derived),
                  dialogues/ (transcripts; .graded/ keeps each as it was graded), foundations/ (notes),
                  placement.jsonl (where you start on the scale; no credit), recall.jsonl (pieces
-                 recalled), marks.jsonl (how ideas feel to you; never evidence), renames.jsonl (concept renames), promotions.jsonl (interest concepts
+                 recalled), marks.jsonl (how ideas feel to you; never evidence), assessments.jsonl (outside practice
+                 assessments per area, a second rater; never evidence), renames.jsonl (concept renames), promotions.jsonl (interest concepts
                  promoted to job skills), tutor.md (tutor notes on this topic; never evidence)
 asks.jsonl       your questions and their rungs (append-only, like a topic's log)
 branches.jsonl   every gap found mid-study, who raised it and what became of it (append-only)
