@@ -894,9 +894,14 @@ def _dialogue_fields(cfg, slug, cid, result, mode, qtype, rubric, grader, belief
         # still never credited: apply_row returns at the prediction before any scoring
         return {"before": belief["before"]} if belief else {}
     if mode != "dialogue":
-        if rubric or grader or belief or open_questions:
-            raise UsageError("--rubric, --grader, the belief options and --open are for --mode dialogue only")
-        return {}
+        if rubric or belief or open_questions:
+            raise UsageError("--rubric, the belief options and --open are for --mode dialogue only")
+        if mode == "predict" and grader:
+            raise UsageError("a prediction is never judged, so it names no --grader")
+        # who judged an answer is worth keeping on any row (an audit of the tutor's marks); on a
+        # quiz or recall row it is stored only: the verdict is still the result given (XB-CC-310.h)
+        grader = (grader or "").strip()
+        return {"grader": grader} if grader else {}
     if not rubric:
         raise UsageError("a dialogue is graded by its rubric: give --rubric move=score,...")
     if qtype:

@@ -110,3 +110,16 @@ def test_ordinary_text_and_repeated_flags_still_close(t_topic):
     assert J.close(t_topic, "t", three=["tokens become vectors", "b"], chunks=3, acts=3) == 0
     assert J.close(t_topic, "t", three=["ratio a:b, then b-c"]) == 0
     assert [len(r["three"]) for r in J.rows(t_topic)] == [2, 1]
+
+
+# ---- XB-CC-310.h: the grader is kept on a recall row, and never decides it ----
+
+def test_a_recall_row_keeps_its_grader_and_the_given_verdict(t_topic, home):
+    (home / "topics" / "t" / "syllabus.md").write_text("# T\n\n## Concepts\n- d :: X :: y\n")
+    L.sync(t_topic, "t", quiet=True)
+    row = L.record(t_topic, "t", "d:x", "partial", grader="claude-opus-5-5", quiet=True)
+    assert row["grader"] == "claude-opus-5-5" and row["result"] == "partial"
+    assert "grader" not in L.record(t_topic, "t", "d:x", "ok", quiet=True)
+    with pytest.raises(UsageError, match="--rubric, the belief options and --open"):
+        L.record(t_topic, "t", "d:x", "ok", rubric={"chain": 2}, quiet=True)
+    assert run(home, "rebuild", "t", "--check")[0] == 0     # replay accepts the stored grader
