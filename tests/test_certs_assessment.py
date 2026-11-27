@@ -101,3 +101,9 @@ def test_a_note_is_kept_and_shown(home, cert, capsys):
     code, out = run(home, "cert", "assessment", "cert", capsys=capsys)
     assert "note: several answers guessed from context" in out.out
     assert '"note": "several answers guessed from context"' in (cert / "assessments.jsonl").read_text()
+
+
+def test_a_long_area_never_runs_into_its_score(cfg, cert, capsys):
+    certs.record_assessment(cfg, "cert", "Vendor", ["net,crypto,cloud,net,crypto,cloud,net,crypto=60"])
+    line = next(x for x in capsys.readouterr().out.splitlines() if "60%" in x)
+    assert " 60%" in line

@@ -279,7 +279,7 @@ def show_assessments(cfg, slug) -> int:
     if last.get("note"):
         print(f"  note: {last['note']}")
     cons = {k: c for k, c in L.load_state(cfg, slug)["concepts"].items() if c.get("scope", "exam") == "exam"}
-    print(f"  {'AREA':<40}{'OUTSIDE':<9}{'RECORD':<26}VERDICT")
+    print(f"  {'AREA':<40} {'OUTSIDE':<8} {'RECORD':<25} VERDICT")
     for a in last["areas"]:
         mine = [c for c in cons.values() if c.get("domain") in a["domains"]]
         att = sum(c.get("attempts", 0) for c in mine)
@@ -292,7 +292,7 @@ def show_assessments(cfg, slug) -> int:
             rec = f"{pct}% of {att} ({touched}/{len(mine)})"
             verdict = (("DISAGREE: outside higher" if a["score"] > pct else "DISAGREE: outside lower")
                        if abs(a["score"] - pct) >= DISAGREE_POINTS else "agree")
-        print(f"  {','.join(a['domains']):<40}{str(a['score']) + '%':<9}{rec:<26}{verdict}")
+        print(f"  {','.join(a['domains']):<40} {str(a['score']) + '%':<8} {rec:<25} {verdict}")
     print("  the outside score is the second rater: where they disagree, trust neither until a "
           "practice exam at exam level settles it")
     return NOT_EVALUABLE if problems else L.log_verdict(cfg, slug)
