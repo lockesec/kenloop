@@ -80,6 +80,15 @@ def close(cfg, topic, three=(), fuzzy="", perceived=None, ideas=(), **counts) ->
     three = [t.strip() for t in three if t.strip()]
     if len(three) > 3:
         raise UsageError("--three takes the three things that matter, at most three")
+    if len(three) == 1 and re.search(r"\||;\s", three[0]):
+        raise UsageError(f"--three {three[0]!r} holds a separator: the flag repeats, one per thing "
+                         "(--three \"a\" --three \"b\" --three \"c\")")
+    for k in COUNTS:
+        if counts.get(k) is not None and counts[k] < 0:
+            raise UsageError(f"--{k} {counts[k]} is negative")
+    if counts.get("acts") is not None and counts.get("chunks") is not None and counts["acts"] > counts["chunks"]:
+        raise UsageError(f"--acts {counts['acts']} is more than --chunks {counts['chunks']}: an act closes a chunk, "
+                         "so there are at most as many acts as chunks")
     row = {"date": H.today().isoformat(), "topic": topic, "ideas": ids, "three": three,
            "fuzzy": fuzzy.strip(), "perceived": perceived, **({"felt": felt} if felt else {}),
            **{k: counts.get(k) for k in COUNTS}}

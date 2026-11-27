@@ -81,3 +81,32 @@ def test_a_number_shaped_or_blank_value_must_be_a_whole_1_to_5(t, v):
 def test_digit_like_symbols_are_words_not_a_crash(t, v):
     J.close(t, "t", three=["a"], perceived=v)
     assert J.rows(t)[0]["felt"] == v
+
+
+
+# ---- XB-CC-310.e: the close's flags are usage errors, never an internal error ----
+
+@pytest.fixture
+def t_topic(cfg):
+    L.plan(cfg, "t")
+    return cfg
+
+
+def test_more_acts_than_chunks_is_a_usage_error_naming_both_flags(t_topic):
+    with pytest.raises(UsageError, match="--acts 4 is more than --chunks 2"):
+        J.close(t_topic, "t", chunks=2, acts=4)
+    with pytest.raises(UsageError, match="negative"):
+        J.close(t_topic, "t", minutes=-5)
+    assert J.rows(t_topic) == []
+
+
+@pytest.mark.parametrize("three", ["a | b | c", "a|b", "first; second; third"])
+def test_one_three_holding_separators_is_refused(t_topic, three):
+    with pytest.raises(UsageError, match="the flag repeats"):
+        J.close(t_topic, "t", three=[three])
+
+
+def test_ordinary_text_and_repeated_flags_still_close(t_topic):
+    assert J.close(t_topic, "t", three=["tokens become vectors", "b"], chunks=3, acts=3) == 0
+    assert J.close(t_topic, "t", three=["ratio a:b, then b-c"]) == 0
+    assert [len(r["three"]) for r in J.rows(t_topic)] == [2, 1]
