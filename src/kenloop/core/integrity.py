@@ -80,12 +80,20 @@ def _concept_line(text: str, cid: str):
     return None, None
 
 
-def _drop_links(line: str, cid: str):
-    """The line without `part-of:`/`before:` parts naming `cid`, and the parts dropped."""
-    parts = line.split("::")
-    keep = [p for p in parts if not (p.strip().partition(":")[0] in L.EDGES
-                                    and p.strip().partition(":")[2].strip().lower() == cid)]
-    return "::".join(keep).rstrip(), [p.strip() for p in parts if p not in keep]
+def _relink(line: str, target: str, to: str | None):
+    """(line, changed parts): a `before:` naming `target` now names `to` (dropped when None); a
+    `part-of:` naming it is dropped (a piece and its whole live in one topic)."""
+    parts, changed = line.split("::"), []
+    out = []
+    for p in parts:
+        key, _, val = p.strip().partition(":")
+        if key in L.EDGES and val.strip().lower() == target:
+            changed.append(p.strip())
+            if key == "before" and to:
+                out.append(f" before:{to}" + (" " if p.endswith(" ") else ""))
+            continue
+        out.append(p)
+    return "::".join(out).rstrip(), changed
 
 
 def move(cfg, slug, concept: str, dest: str, domain: str | None = None) -> int:
@@ -142,11 +150,20 @@ def move(cfg, slug, concept: str, dest: str, domain: str | None = None) -> int:
     del lines[i]
     unlinked = []
     for n, ln in enumerate(lines):
-        kept, gone = _drop_links(ln, cid)
+        kept, gone = _relink(ln, cid, f"{dest}/{new}")
         if gone:
             lines[n] = kept
             unlinked += gone
     H.write_text(src / "syllabus.md", "\n".join(lines) + "\n")
+    for t in L.topics(cfg):              # other topics' `before:<slug>/<cid>` follow it
+        if t == slug or not (L.tdir(cfg, t) / "syllabus.md").exists():
+            continue
+        ts = L.tdir(cfg, t) / "syllabus.md"
+        old_text = H.read_text(ts, "syllabus")
+        out = [_relink(ln, f"{slug}/{cid}", new if t == dest else f"{dest}/{new}") for ln in old_text.splitlines()]
+        if any(g for _l, g in out):
+            H.write_text(ts, "\n".join(l for l, _g in out) + "\n")
+            unlinked += [f"{t}: {g}" for _l, gs in out for g in gs]
     bank, dbank = src / "questions.md", dst / "questions.md"
     if bank.exists():
         b = H.read_text(bank, "question bank")
@@ -168,7 +185,7 @@ def move(cfg, slug, concept: str, dest: str, domain: str | None = None) -> int:
     code = max(rebuild(cfg, slug), rebuild(cfg, dest))     # replay seeds identity from each syllabus
     print(f"{slug}/{cid} -> {dest}/{new}: {len(carried)} log row(s) carried"
           + (f"; dropped from its line: {', '.join(dropped)}" if dropped else "")
-          + (f"; links to it dropped here: {', '.join(unlinked)}" if unlinked else "")
+          + (f"; links to it re-pointed (before) or dropped (part-of): {', '.join(unlinked)}" if unlinked else "")
           + "; recorded in moves.jsonl")
     return code
 

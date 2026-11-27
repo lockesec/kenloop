@@ -24,6 +24,7 @@ def _setup(home, capsys):
                          "- exam :: embeddings :: deep one :: before:exam:ports :: scope:depth\n"
                          "- exam :: other :: y :: before:exam:embeddings\n")
     _topic(home, "deep", "- vec :: cosine :: z\n")
+    _topic(home, "math", "- m :: dot :: d :: before:cert/exam:embeddings\n")
     d = home / "topics" / "cert"
     (d / "questions.md").write_text("## exam:ports\n### Q: p?\n- **A:** p\n- **Type:** recall\n- **Ref:** r\n\n"
                                     "## exam:embeddings\n### Q: e?\n- **A:** e\n- **Type:** recall\n- **Ref:** r\n")
@@ -51,12 +52,13 @@ def test_move_carries_history_and_leaves_the_source_log_alone(home, capsys):
     assert {r["moved_from"] for r in rows} == {"cert/exam:embeddings"}
     line = next(x for x in (dst / "syllabus.md").read_text().splitlines() if "embeddings" in x)
     assert line == "- vec :: embeddings :: deep one"                     # no scope, no link left behind
-    assert "before:exam:embeddings" not in (src / "syllabus.md").read_text()
+    assert "- exam :: other :: y :: before:deep/vec:embeddings" in (src / "syllabus.md").read_text()
+    assert "- m :: dot :: d :: before:deep/vec:embeddings" in (home / "topics" / "math" / "syllabus.md").read_text()
     assert "## vec:embeddings" in (dst / "questions.md").read_text()
     assert "exam:embeddings" not in (src / "questions.md").read_text()
     assert "## exam:ports" in (src / "questions.md").read_text()
     assert (dst / "foundations" / "vec--embeddings.md").read_text() == "note\n"
-    for slug in ("cert", "deep"):
+    for slug in ("cert", "deep", "math"):
         assert run(home, "rebuild", slug, "--check", capsys=capsys)[0] == 0
         code, out = run(home, "validate", slug, capsys=capsys)
         assert code == 0, out
