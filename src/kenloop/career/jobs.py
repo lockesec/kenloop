@@ -133,6 +133,57 @@ def jd_sha(text: str) -> str:
     return hashlib.sha256("\n".join(ln for ln in lines if ln).encode("utf-8")).hexdigest()[:16]
 
 
+def _stored_jd_sha(cfg, slug):
+    jd_file = R.role_dir(cfg, slug) / "jd.txt"
+    text = H.read_text(jd_file, "posting") if jd_file.exists() else ""
+    return jd_sha(text) if text.strip() else None
+
+
+def _scored_on(meta):
+    """The day of the latest score: `scored_on` when the score pinned it, else the newest
+    "scored" line in the history (a score older than the pin)."""
+    if meta.get("scored_on"):
+        return meta["scored_on"]
+    for h in reversed(meta.get("history", [])):
+        m = re.match(r"(\d{4}-\d{2}-\d{2}) scored ", h)
+        if m:
+            return m.group(1)
+    return None
+
+
+def score_drift(cfg, slug, meta) -> tuple:
+    """Whether a role's fit score still describes its posting. Returns (reasons, unpinned):
+    `reasons` lists why the score is stale (the stored posting text is not the text that was
+    scored, or the board reported a changed posting after the score); `unpinned` is set when the
+    score predates pinning, so whether the posting moved under it cannot be told. A role with no
+    score has nothing to drift: ([], None).
+
+    Why (2026-11-20): a role scored 4.7 as "Vulnerability Management Analyst" was rewritten as
+    "Threat Exposure Analyst" with AWS and data science required, its stored text replaced, and
+    it was built and sent on the old score."""
+    if meta.get("fit_score") is None:
+        return [], None
+    reasons = []
+    on = _scored_on(meta)
+    pinned = meta.get("scored_jd_sha")
+    now = _stored_jd_sha(cfg, slug)
+    if pinned and now and pinned != now:
+        reasons.append(f"the stored posting text is not the text scored on {on or 'an unknown day'}")
+    changed = meta.get("board_changed")
+    if changed and (on is None or changed >= on):
+        reasons.append(f"the board reported a changed posting on {changed}"
+                       + (f", on or after the score on {on}" if on else ""))
+    unpinned = None
+    if not pinned and not reasons:
+        unpinned = (f"scored {on or 'on an unknown day'} before scores pinned the posting text: "
+                    "whether the posting changed since cannot be told; re-read it, then re-score")
+    return reasons, unpinned
+
+
+def rescore_hint(slug) -> str:
+    return f"re-read the posting, then `{H.PROG} jobs score {slug} --fit N` to re-pin it"
+
+
 def _dupe_key(cfg, org: str, title: str, location: str) -> tuple:
     """The same job: one company (board org names mapped by [sources] aliases), one title, one
     location, whatever the board or the posting id."""
@@ -490,6 +541,12 @@ def score(cfg, slug, fit=None, note="", years=False, gaps="") -> int:
         raise UsageError(f"{slug}: --years and --gaps record why a role is dropped; {fit} is not under the bar {cfg.bar}")
     meta["fit_score"] = round(float(fit), 2)
     meta["fit_source"] = source
+    meta["scored_on"] = H.today().isoformat()
+    pin = _stored_jd_sha(cfg, slug)          # the posting this score describes (see score_drift)
+    if pin:
+        meta["scored_jd_sha"] = pin
+    else:
+        meta.pop("scored_jd_sha", None)
     if cfg.drop and below:
         why = (["experience length"] if years else []) + gl
         meta["drop"] = {"date": H.today().isoformat(), "years": bool(years), "gaps": gl}
@@ -814,7 +871,14 @@ def brief(cfg, slug) -> int:
         v["meta"], v["cov"], v["facts"], v["lex"], v["where"], v["terms"], v["held"], v["parts"], v["company"], v["role"])
     out = [f"# Brief: {company} — {role}", "",
            f"{H.NAME} wrote this from the posting, your facts.md and `jobs check` "
-           f"(coverage {cov['covered']}/{cov['denom']}). It holds no model output.", "", BRIEF_RULES,
+           f"(coverage {cov['covered']}/{cov['denom']}). It holds no model output.", ""]
+    reasons, unpinned = score_drift(cfg, slug, meta)
+    if reasons:
+        out += [f"> **RE-SCORE FIRST:** {'; '.join(reasons)}. The fit score may describe a different "
+                f"job: {rescore_hint(slug)}.", ""]
+    elif unpinned:
+        out += [f"> **Score pin NOT EVALUABLE:** {unpinned}.", ""]
+    out += [BRIEF_RULES,
            "## The role", ""]
     for kind, title in (("required", "Required"), ("preferred", "Preferred"),
                         ("responsibilities", "Responsibilities")):
@@ -946,6 +1010,15 @@ def rank(cfg) -> int:
     print(f"## Needs scoring ({len(q)})")
     for s, m in q:
         print(f"  {s}  found {m.get('found')}")
+    active = [(s, m) for s, m in roles if m.get("status") in R.WORK_QUEUE]
+    drift = [(s, score_drift(cfg, s, m)) for s, m in active]
+    stale = [(s, r) for s, (r, _u) in drift if r]
+    print(f"## Re-score first: the posting moved under the score ({len(stale)})")
+    for s, r in stale:
+        print(f"  {s}  {'; '.join(r)}")
+    unpinned = [s for s, (_r, u) in drift if u]
+    if unpinned:
+        print(f"  ({len(unpinned)} scored role(s) predate the pin: NOT EVALUABLE for drift until re-scored)")
     sl = shortlist(cfg, roles)
     print(f"## Apply now: fit >= {cfg.bar} ({len(sl)})")
     for s, m in sl:
@@ -996,6 +1069,11 @@ def show(cfg, slug) -> int:
             print(f"{k:13} {meta[k]}")
     if meta.get("outcome"):
         print(f"{'outcome':13} {meta['outcome']}")
+    reasons, unpinned = score_drift(cfg, slug, meta)
+    if reasons:
+        print(f"{'RESCORE':13} {'; '.join(reasons)}: {rescore_hint(slug)}")
+    elif unpinned:
+        print(f"{'score pin':13} NOT EVALUABLE: {unpinned}")
     for h in meta.get("history", []):
         print(f"  {h}")
     return OK

@@ -312,3 +312,15 @@ def test_a_role_applied_to_and_later_closed_keeps_its_pdfs_in_sent(cfg, home):
     assert meta(home, slug)["pdf_dir"] == f"pdf/sent/{slug}"
     with pytest.raises(Refused, match="record of what was sent"):
         B.build(cfg, slug, run=Fake(), tool=tools)
+
+
+def test_a_score_the_posting_moved_under_is_a_build_finding(cfg, home, capsys):
+    slug, fake = role(cfg, home), Fake()
+    J.score(cfg, slug, 4.5)
+    assert B.build(cfg, slug, run=fake, tool=tools) == OK          # pinned and unchanged: clean
+    (home / "roles" / slug / "jd.txt").write_text("A different job\nAWS required\n")
+    capsys.readouterr()
+    assert B.build(cfg, slug, run=fake, tool=tools) != OK
+    out = capsys.readouterr().out
+    assert "FINDING RESCORE: the stored posting text is not the text scored" in out
+    assert "build FINDINGS" in out

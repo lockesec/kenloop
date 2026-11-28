@@ -258,6 +258,12 @@ def build(cfg, slug: str, resume=None, cover=None, outdir=None, run=_run, tool=f
         out = _abs(cfg, meta["pdf_dir"]) if meta.get("pdf_dir") else pdf_root(cfg) / bucket(status, was_sent(meta, status)) / slug
     out.mkdir(parents=True, exist_ok=True)
     findings = []
+    from . import jobs as J                  # lazy: jobs imports build lazily too
+    reasons, unpinned = J.score_drift(cfg, slug, meta)
+    if reasons:                              # the PDFs may be tailored to a job that no longer exists
+        findings.append(f"RESCORE: {'; '.join(reasons)}: {J.rescore_hint(slug)}")
+    elif unpinned:
+        print(f"  score pin NOT EVALUABLE: {unpinned}")
     for src in [rp] + ([cp] if cp else []):
         r = run([tools["tectonic"], "-X", "compile", str(src), "--outdir", str(out)])
         pdf = out / (src.stem + ".pdf")
