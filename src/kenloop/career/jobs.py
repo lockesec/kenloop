@@ -463,8 +463,19 @@ def suggest_fit(cfg, cov) -> tuple:
     where = cov.get("term_sections") or {}
 
     def share(kind):
+        """(held, asked) counting requirements, not words: alternatives the posting offers in one
+        list ("GCP and/or AWS") are one requirement, met when any of them is held."""
         ts = [t for t in terms if where.get(t) == kind]
-        return (sum(1 for t in ts if t in held), len(ts))
+        rest, units = set(ts), []
+        for g in cov.get("or_groups") or []:
+            alt = [t for t in g["terms"] if t in rest]
+            if len(alt) >= 2:
+                units.append(any(t in held for t in alt))
+                rest -= set(alt)
+                lists.append(" or ".join(alt))
+        units += [t in held for t in ts if t in rest]
+        return (sum(units), len(units))
+    lists = []
     if (cov.get("sections") or {}).get("found"):
         (rh, rn), (ph, pn) = share("required"), share("preferred")
         if rn and pn:
@@ -493,6 +504,13 @@ def suggest_fit(cfg, cov) -> tuple:
         fit -= FIT_YEARS_PENALTY
         why += f" -0.5 (asks {max(asks)}+ years, [profile] years = {cfg.profile['years']})"
     fit = min(5.0, max(1.0, round(fit * 2) / 2))
+    if lists:
+        why += f" (one each: {'; '.join(dict.fromkeys(lists))})"
+    un = cov.get("unread") or {}
+    gap = len(un.get("unread") or [])
+    if gap:        # a requirement no term names is not scored: say so beside the number, never silently
+        why += (f"; {gap} of {un.get('lines')} requirement line(s) name no known term and are NOT scored "
+                f"(read them: `{H.PROG} jobs check`)")
     return fit, f"{why} = {fit}"
 
 
@@ -660,9 +678,40 @@ def coverage_inputs(cfg, slug, resume_path) -> str:
 
 
 def coverage_stale(cfg, slug, cov) -> bool:
+    """Stale when an input changed, or when the role names a resume other than the one measured
+    (a role tailored after its first check was scored against the base resume)."""
     rp = H.Path(cov.get("resume", ""))
     rp = rp if rp.is_absolute() else cfg.home / rp
+    meta = R.load(cfg, slug)
+    named = None
+    if meta.get("resume"):        # only a resume the ROLE names; a one-off --resume check stays fresh
+        try:
+            named = resolve_resume(cfg, meta)
+        except NotEvaluable:
+            named = None
+    if named is not None and H.Path(named).resolve() != rp.resolve():
+        return True
     return cov.get("inputs") != coverage_inputs(cfg, slug, rp)
+
+
+_ORG_SUFFIXES = ("security", "technologies", "technology", "labs", "software", "systems", "inc",
+                 "group", "solutions", "cyber", "networks", "corp", "hq")
+
+
+def company_names(meta) -> set:
+    """The company's names as a posting writes them: the meta names, and a board slug with its
+    generic tail cut ("guidepointsecurity" -> "guidepoint"), so the company is never a skill gap."""
+    out = set()
+    for n in (meta.get("company", ""), meta.get("org", "")):
+        n = (n or "").strip()
+        if not n:
+            continue
+        out.add(n)
+        low = n.lower()
+        for s in _ORG_SUFFIXES:
+            if low.endswith(s) and len(low) - len(s) >= 3 and " " not in low:
+                out.add(low[:-len(s)])
+    return out
 
 
 def check(cfg, slug, resume=None) -> int:
@@ -691,7 +740,7 @@ def check(cfg, slug, resume=None) -> int:
     org = meta.get("org") or meta.get("company") or ""
     tmpl = O.template_keys(cfg, org)
     rep = ats.coverage(jd_text, resume_body, facts, cfg, lex,
-                       excluded={meta.get("company", ""), meta.get("org", "")}, template=tmpl)
+                       excluded=company_names(meta), template=tmpl)
     try:
         rel = str(rp.relative_to(cfg.home.resolve()))
     except ValueError:

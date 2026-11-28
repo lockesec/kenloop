@@ -21,7 +21,7 @@ from dataclasses import dataclass
 # "Annual bonus" or "health insurance through our preferred provider" are not headings.
 _Q = r"(?:qualifications|skills|experience|requirements|points|knowledge|attributes|education)"
 PREFERRED_CUES = (
-    rf"(?:preferred|desired|desirable|bonus|additional preferred|optional) {_Q}",
+    rf"(?:preferred|desired|desirable|bonus|additional preferred|optional) {_Q}(?: (?:and|&) {_Q})?",
     r"preferred|desired|desirable|bonus|bonus points|pluses|extra credit|ideally",
     r"how to stand out(?: \(preferred\))?|ways to stand out|stand out if you have",
     r"nice to haves?(?: skills| experience)?|good to haves?|it'?s a plus|would be a plus|"
@@ -29,7 +29,7 @@ PREFERRED_CUES = (
     r"(?:it'?s )?a bonus if you have|bonus if you have",
 )
 REQUIRED_CUES = (
-    rf"(?:minimum|basic|required|key|core|essential|technical|relevant|must have|your) {_Q}",
+    rf"(?:minimum|basic|required|key|core|essential|technical|relevant|must have|your) {_Q}(?: (?:and|&) {_Q})?",
     rf"{_Q}(?: (?:and|&) {_Q})?|required|requirements",
     r"what (?:you'?ll|you will|you) (?:need|bring)(?: to (?:the|this|our) \w+)?",
     r"what (?:we'?re|we are) looking for|you have|you'?ll have|who you are|about you|your profile|"

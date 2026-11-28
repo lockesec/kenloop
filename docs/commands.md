@@ -357,7 +357,14 @@ Held means held by facts.md (under any alias), not stated on the resume: a resum
 tailored, what you hold cannot. Without a required/preferred split it uses every term.
 Nothing is written until you accept it with `--fit suggested` (recorded as
 `fit_source: suggested`) or give your own `--fit N` (`fit_source: you`). It needs a fresh
-`jobs check`.
+`jobs check`; coverage measured against another resume than the one the role names is stale.
+
+The shares count requirements, not words. Alternatives a requirement line offers in one list
+("GCP and/or AWS", "Claude Code, Cursor, or Codex") are one requirement, met when any of them is
+held; the working names each such list. A requirement line that names no known term cannot be
+scored: the working says how many there were ("2 of 9 requirement line(s) name no known term and
+are NOT scored"), and `jobs check` lists them to read. The company's own name, including a board
+slug with its generic tail cut ("guidepointsecurity" as "GuidePoint"), is never a skill.
 
 ### Writing the application: `jobs brief`
 
@@ -598,7 +605,7 @@ which maps a term to a *related* one you hold (OpenAPI via REST) and still asks 
 to state the term itself. An alias whose term no loaded pack has is skipped with a
 warning; a word that is both a term and an alias reads as the term.
 
-The shipped `security` pack (202 terms, 59 aliases) names products and
+The shipped `security` pack (208 terms, 67 aliases) names products and
 certifications as postings do (Splunk, Microsoft Sentinel, CrowdStrike, KQL, Sigma
 rules, Security+, CySA+), beside functions and frameworks. Most words that are also
 ordinary English appear only in an unambiguous form (`elastic security`, `windows

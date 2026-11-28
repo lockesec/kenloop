@@ -46,6 +46,7 @@ STRUCTURAL = {
     "about", "requirements", "responsibilities", "qualifications", "preferred", "required",
     "benefits", "overview", "summary", "role", "team", "you", "we", "our", "the", "and",
     "what", "who", "why", "how", "bonus", "nice", "must", "have", "plus", "note", "apply",
+    "title",
 }
 # English words that a posting writes in capitals for emphasis ("this role is NOT for ..."): not skills
 CAPS_WORDS = {
@@ -509,6 +510,46 @@ def _place_acronyms(jd, keywords, lex, headings, template):
     return kept, aside      # a term asked in several places: the strongest
 
 
+# Alternatives a requirement line offers: "GCP and/or AWS", "Claude Code, Cursor, or Codex",
+# "Python, SOAR, or other scripting". The list runs back from the "or" to the nearest opening
+# ("(", ":", ";", "such as", "like", "including", "e.g.", the line start) and forward to the next
+# closing ("," ";" "." ")" " and "). Any one member meets the requirement, so the fit counts the
+# list once (XB-CC-310.l: "GCP and/or AWS" read as two required skills, both missing).
+_OR = re.compile(r"(?<![a-z])(?:and/or|or)(?![a-z])")
+_OPEN = re.compile(r"[(:;]|(?<![a-z])(?:such as|like|including|e\.g\.?)(?![a-z])")
+_CLOSE = re.compile(r"[,;.)]|(?<![a-z/])and(?![a-z/])")
+
+
+def or_groups(line: str, terms, lex: Lexicon) -> list:
+    """[[term, ...]]: the terms of `line` that it offers as alternatives to each other (two or more)."""
+    n = F.normalize(line).split("\n")[0]
+    spans = []
+    for t in terms:
+        for f in lex.forms(t.lower()):
+            spans += [(m.start(), m.end(), t.lower()) for m in re.finditer(_bounded(f), n)]
+    groups = []
+    for m in _OR.finditer(n):
+        opens = [o.end() for o in _OPEN.finditer(n, 0, m.start())]
+        lo = opens[-1] if opens else 0
+        after = n[m.end():]
+        word = re.search(r"\S", after)
+        start = m.end() + (word.start() if word else 0)
+        c = _CLOSE.search(n, start + 1)
+        hi = c.start() if c else len(n)
+        g = sorted({t for s, e, t in spans if s >= lo and e <= hi})
+        if len(g) >= 2:
+            groups.append(g)
+    merged = []                       # two "or"s in one list ("A, B, or C, or D") are one list
+    for g in groups:
+        for x in merged:
+            if set(g) & set(x):
+                x[:] = sorted(set(x) | set(g))
+                break
+        else:
+            merged.append(g)
+    return merged
+
+
 def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), headings=None,
               template=None) -> dict:
     """Which section each term was asked in, the required/preferred split, years of
@@ -519,7 +560,7 @@ def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), 
     if template:      # a company's template line is not this role's requirement
         reqs = [ln for ln in reqs if re.sub(r"\s+", " ", ln.text.strip().lower()) not in template]
     req_ids = {id(ln) for ln in reqs}
-    unread = []
+    unread, groups = [], []
     parts = {}
     for ln in lines:
         if not ln.text or ln.heading:
@@ -533,6 +574,7 @@ def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), 
         if id(ln) in req_ids and not is_template:
             if got:
                 matched += 1
+                groups += [{"kind": ln.kind, "terms": g} for g in or_groups(ln.text, got, lex)]
             else:
                 unread.append(ln.text)
     for k in want:                       # a term only the whole text yields (it spans lines)
@@ -547,5 +589,5 @@ def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), 
     if not sec["found"]:
         sec["responsibilities"] = None
     return {"sections": sec, "term_sections": dict(sorted(where.items())), "parts": parts,
-            "years": S.years(lines),
+            "years": S.years(lines), "or_groups": groups,
             "unread": {"lines": len(reqs), "matched": matched, "unread": unread}}

@@ -37,17 +37,27 @@ scripting = ["python", "powershell", "bash", "regex", "sql", "javascript", "gola
 practice = ["tryhackme", "hackthebox", "letsdefend", "cyberdefenders", "blue team labs",
             "capture the flag"]
 ai_security = ["prompt injection", "llm security", "model risk", "ai red teaming", "ai governance",
-               "data poisoning"]
+               "data poisoning", "excessive agency", "agentic ai", "claude code",
+               "agentic coding assistants"]
 tools = ["splunk", "microsoft sentinel", "elastic security", "elastic stack", "elasticsearch",
          "crowdstrike", "sentinelone", "microsoft defender", "carbon black", "qradar", "google secops",
          "sumo logic", "cortex xdr", "palo alto networks", "fortinet", "okta", "wireshark", "tcpdump",
          "nmap", "burp suite", "metasploit", "nessus", "qualys", "tenable", "rapid7", "velociraptor",
          "osquery", "thehive", "cyberchef", "virustotal", "servicenow", "jira", "tines", "cribl",
          "wazuh", "security onion", "kibana", "grafana", "terraform", "github actions"]
+delivery = ["managed services", "client-facing"]
 certifications = ["security+", "cysa+", "network+", "casp+", "gsec", "gcih", "gcia", "gcfa", "gcfe",
                   "oscp", "cissp", "ccsp", "ceh", "btl1", "sc-200", "az-500"]
 
 [aliases]
+"rca" = "root cause analysis"
+"root-cause analysis" = "root cause analysis"
+"managed service provider" = "managed services"
+"managed services provider" = "managed services"
+"msp" = "managed services"
+"owasp top 10 for llm" = "owasp llm top 10"
+"owasp top 10 for llm applications" = "owasp llm top 10"
+"agentic coding assistant" = "agentic coding assistants"
 "att&ck" = "mitre att&ck"
 "mitre attack" = "mitre att&ck"
 "d3fend" = "mitre d3fend"
