@@ -11,9 +11,9 @@ colorama==0.4.6 ; sys_platform == 'win32' \
     --hash=sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
     # via pytest
-fsrs==6.3.2 \
-    --hash=sha256:7fe79947ceb92ca35fdca3dfa511a239be15b317cde63d6643a2da6110844d91 \
-    --hash=sha256:bc55066c821164b1cff6d75b17a3ed8e86cfd45789e3d775cfcb895319ce9ba4
+fsrs==6.3.3 \
+    --hash=sha256:0e06323c564fdb429bf65f8d0d3d5ace05b19e005ac080f015dc8631ad3901e2 \
+    --hash=sha256:916ef5c7de96508c9077e1888b9786ef33babb3f59ac3108926cebfcaadccff6
     # via -r ci.in
 hypothesis==6.170.2 \
     --hash=sha256:0341dc922567d540476a8be88e480ee8ef2ea1a32dc4b4d37d1a77288ad4c2fa \
