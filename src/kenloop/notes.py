@@ -40,7 +40,8 @@ def _title(p: Path) -> str:
     try:
         for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
             if ln.strip():
-                return re.sub(r"^#+\s*", "", ln).strip()[:120] or p.stem
+                t = re.sub(r"^#+\s*", "", ln).strip()
+                return (t if len(t) <= 140 else t[:140].rsplit(" ", 1)[0] + " \u2026") or p.stem
     except OSError:
         pass
     return p.stem
