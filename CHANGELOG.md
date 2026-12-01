@@ -9,6 +9,10 @@ is rebuilt from the log.
 - **`ken notes`: every note in one place.** Printouts, foundations, reading notes and dialogues, listed
   per topic newest first; `--html` renders them all to `<home>/notes/index.html`, and `ken close` rebuilds
   that page after every lesson.
+- **A session printout starts from the record.** `ken print SLUG --scaffold session` fills the ideas
+  and modes from today's log, the close (three things, fuzzy point, felt) from `ken close`, and what the
+  next session opens on (the fuzzy point, each idea taught today with its first cold recall). Run again
+  after `ken close` to fill what was still blank; a tutor's own words are never overwritten.
 - **`ken-mcp`: an MCP server for assistants.** A fixed allowlist of ken verbs over stdio (stdlib only,
   argv, never a shell): values are validated before ken runs, a value starting with `-` and a path
   outside the study home are refused, output is clipped, and ken's exit codes come back as answers.

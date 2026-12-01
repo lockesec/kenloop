@@ -87,3 +87,58 @@ def test_comments_go_outside_fences_and_stay_inside():
 @pytest.mark.parametrize("src", ["[x](&#106;avascript:alert(1))", "[x](data:text/html,1)", "[x](VBScript:1)"])
 def test_encoded_or_other_script_schemes_are_never_links(src):
     assert "href" not in P.render(src)
+
+
+def test_a_session_scaffold_is_prefilled_from_the_record_and_refills_only_blanks(t, home, capsys):
+    """XB-CC-310.g (ledger row 54): ideas, mode, close and what the next session opens on come from
+    the day's log and close; a later run after the close fills the rest; the tutor's words stay."""
+    (home / "topics" / "t" / "syllabus.md").write_text(
+        "# T\n\n## Concepts\n- d :: Alpha :: the first idea\n- d :: Beta :: the second idea\n")
+    assert run(home, "sync", "t")[0] == 0
+    assert run(home, "taught", "t", "d:alpha", "--note", "worked example")[0] == 0
+    assert run(home, "record", "t", "d:beta", "ok")[0] == 0
+    capsys.readouterr()
+    assert run(home, "print", "t", "--scaffold", "session")[0] == 0
+    p = home / "topics" / "t" / "print" / "session-2030-03-20.md"
+    md = p.read_text()
+    assert "| ideas | Alpha; Beta |" in md and "| mode | teach 1, practice 1 |" in md
+    assert "| close | three from memory, fuzzy point, felt |" in md          # no close yet: left blank
+    assert "first cold recall of Alpha, due " in md                         # taught today -> next opener
+    assert "no close recorded today" in capsys.readouterr().out
+    p.write_text(md.replace("| mode | teach 1, practice 1 |", "| mode | my own words |"))
+    assert run(home, "close", "t", "--three", "alpha is first", "--fuzzy", "why beta", "--perceived", "4")[0] == 0
+    out = capsys.readouterr().out
+    assert "--scaffold session` fills its ideas, close and next opener" in out
+    assert run(home, "print", "t", "--scaffold", "session")[0] == 0
+    md = p.read_text()
+    assert "| close | three: alpha is first. fuzzy: why beta. felt: 4/5 |" in md
+    assert "| mode | my own words |" in md                                    # the tutor's edit survives
+    assert "- **why beta** (still fuzzy at the close)\n- first cold recall of Alpha" in md   # ken's own lines: refilled
+    capsys.readouterr()
+    assert run(home, "print", "t", "--scaffold", "session")[0] == 0
+    assert "nothing left to fill" in capsys.readouterr().out and p.read_text() == md
+
+
+def test_a_pipe_in_a_recorded_value_cannot_break_the_table():
+    md, filled = P.fill(P.SESSION.format(title="T", date="d"), {"ideas": "a | b", "mode": "", "close": "", "next": []})
+    assert "| ideas | a / b |" in md and filled == ["ideas"]
+
+
+def test_a_tutor_line_in_next_session_makes_the_section_theirs():
+    md = P.SESSION.format(title="T", date="d").replace(
+        "## Next session opens on\n", "## Next session opens on\n\n- start with the diagram\n", 1)
+    out, filled = P.fill(md, {"ideas": "", "mode": "", "close": "", "next": ["- **x** (still fuzzy at the close)"]})
+    assert out == md and filled == []
+
+
+def test_an_idea_re_taught_while_due_still_opens_the_next_session(t, home):
+    """Dogfood 2026-11-30: AI-901 1.3.c was due 11-28 and re-taught 11-30; the opener was empty."""
+    (home / "topics" / "t" / "syllabus.md").write_text("# T\n\n## Concepts\n- d :: Alpha :: the first idea\n")
+    run(home, "sync", "t")
+    assert P.today_facts(t, "t")["next"] == []
+    run(home, "taught", "t", "d:alpha")
+    cid = "d:alpha"
+    state = L.load_state(t, "t")
+    state["concepts"][cid]["due"] = "2030-03-18"          # already due when it was taught again
+    L.save_state(t, "t", state)
+    assert P.today_facts(t, "t")["next"] == ["- recall Alpha cold (re-taught today; due since 2030-03-18)"]

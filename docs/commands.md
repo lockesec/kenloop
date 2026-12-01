@@ -66,6 +66,8 @@ ken profile [--scaffold|--folded]  the curated learner profile (profile.md): who
 ken print SLUG [--pdf] | --scaffold sheet|session
                                   the topic's reference sheet and session printouts (print/*.md, written by the
                                   tutor) rendered to self-contained .html, and .pdf with Chrome or Chromium on PATH
+                                  --scaffold session prefills ideas, modes, the close and the next opener from today's
+                                  record; run again after `ken close` to fill what is still blank
 ken gap SLUG CONCEPT|- TEXT [--kind step|notation|example|order|unverified|misread|process|other] [--by tutor|learner]
                                   a miss the teaching caused, counted against the tutor (tutor_gaps.jsonl); `-` when it
                                   is about the session, --by learner when they noticed it (their words);

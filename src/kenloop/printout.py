@@ -7,12 +7,16 @@ one printout per session (where the learner stood, what changed, the conversatio
 Writing them takes judgement, so the tutor writes them; `ken print` only does the mechanical part.
 
     ken print SLUG --scaffold sheet          # write print/reference-sheet.md from the template
-    ken print SLUG --scaffold session        # write print/session-<today>.md from the template
+    ken print SLUG --scaffold session        # write print/session-<today>.md, prefilled from the record
     ken print SLUG [--pdf]                   # render every print/*.md to .html (and .pdf)
 
 The HTML is self-contained (inline style, no scripts, nothing fetched) and rendered by a small
 Markdown reader in this module: headings, paragraphs, lists, tables, quotes, code, rules, bold,
-italic, inline code and links. HTML in the source is shown as text, never run. A PDF is made only
+italic, inline code and links. A session scaffold is prefilled with what ken already knows: the
+ideas and modes today's log rows touched, the day's `close` (three things, fuzzy point, felt) and
+what the next session opens on (the fuzzy point, then each idea taught today and when its first
+cold recall is due). Only a blank still exactly as the template wrote it is filled, so running it
+again after `ken close` fills an earlier scaffold without touching what the tutor wrote. HTML in the source is shown as text, never run. A PDF is made only
 with --pdf and only when a Chrome or Chromium binary is on PATH; when none is, the run says so and
 the HTML is still there to print from a browser. Nothing here is evidence: no credit or schedule
 reads it.
@@ -274,18 +278,101 @@ def _dir(cfg, slug):
     return L.tdir(cfg, slug) / "print"
 
 
+_CELL = {"ideas": "| ideas | |", "mode": "| mode | |", "close": "| close | three from memory, fuzzy point, felt |"}
+_NEXT = re.compile(r"(## Next session opens on\n)(.*?)(\n*## The conversation)", re.S)
+_OURS = re.compile(r"^- (?:\*\*.*\*\* \(still fuzzy at the close\)|first cold recall of .* \(taught today: no credit before then\)|recall .* cold \(re-taught today; due since .*\))$")
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.replace("|", "/").split())
+
+
+def today_facts(cfg, slug) -> dict:
+    """What ken already knows about today's session of a topic, for the printout: the ideas the
+    log touched (by name, first-touched order), the modes, the close (journal), and what the next
+    session opens on (the fuzzy point, then each idea taught today with its first cold recall)."""
+    from . import journal as J
+
+    today = H.today().isoformat()
+    cons = L.load_state(cfg, slug)["concepts"]
+
+    def name(cid):
+        return (cons.get(cid) or {}).get("name") or cid.split(":")[-1]
+
+    rows = [r for r in L.read_log(cfg, slug)[0] if r["date"] == today]
+    ideas, modes = [], {}
+    for r in rows:
+        if r["concept"] not in ideas:
+            ideas.append(r["concept"])
+        m = r.get("mode") or "mode not recorded"
+        modes[m] = modes.get(m, 0) + 1
+    closes = [r for r in J.rows(cfg, slug) if r["date"] == today]
+    close, nxt = "", []
+    if closes:
+        c = closes[-1]
+        felt = c.get("felt") or (f"{c['perceived']}/5" if c.get("perceived") else "")
+        parts = [("three: " + "; ".join(c["three"])) if c.get("three") else "",
+                 f"fuzzy: {c['fuzzy']}" if c.get("fuzzy") else "", f"felt: {felt}" if felt else ""]
+        close = ". ".join(p for p in parts if p)
+        for cid in c.get("ideas") or []:
+            if cid not in ideas:
+                ideas.append(cid)
+        if c.get("fuzzy"):
+            nxt.append(f"- **{' '.join(c['fuzzy'].split())}** (still fuzzy at the close)")
+    for cid, st in cons.items():
+        if L.taught_today(st):
+            nxt.append(f"- first cold recall of {name(cid)}, due {st['due']} (taught today: no credit before then)")
+        elif st.get("last_taught") == today:   # re-taught while already due: recall it cold next time
+            nxt.append(f"- recall {name(cid)} cold (re-taught today; due since {st.get('due') or 'never scheduled'})")
+    return {"ideas": "; ".join(name(i) for i in ideas),
+            "mode": ", ".join(f"{m} {n}" for m, n in modes.items()), "close": close, "next": nxt}
+
+
+def fill(md: str, facts: dict) -> tuple:
+    """(text, [what was filled]). Only a placeholder still exactly as the template wrote it is
+    filled, so a tutor's own words are never overwritten and a second run changes nothing. The
+    next-session section is rewritten while every line in it is one ken wrote (a scaffold made
+    before the close gains the fuzzy point after it); one line of the tutor's and it is theirs."""
+    filled = []
+    for k, blank in _CELL.items():
+        if facts.get(k) and blank in md:
+            md = md.replace(blank, f"| {k} | {_cell(facts[k])} |", 1)
+            filled.append(k)
+    m = _NEXT.search(md)
+    if facts.get("next") and m:
+        body = [ln for ln in m.group(2).splitlines() if ln.strip()]
+        new = "\n".join(facts["next"])
+        if all(_OURS.match(ln) for ln in body) and "\n".join(body) != new:
+            md = md[: m.start()] + f"{m.group(1)}\n{new}\n\n## The conversation" + md[m.end() :]
+            filled.append("next session opens on")
+    return md, filled
+
+
 def scaffold(cfg, slug, kind) -> int:
     conf = L.load_config(cfg, slug)
     title = conf.get("title", slug)
     d = _dir(cfg, slug)
     today = H.today().isoformat()
     p = d / ("reference-sheet.md" if kind == "sheet" else f"session-{today}.md")
-    if p.exists():
-        print(f"{p.relative_to(cfg.home).as_posix()} exists; nothing written")
+    rel = p.relative_to(cfg.home).as_posix()
+    if kind == "sheet" and p.exists():
+        print(f"{rel} exists; nothing written")
+        return OK
+    existed = p.exists()
+    md = H.read_text(p, "printout") if existed else (SHEET if kind == "sheet" else SESSION).format(title=title, date=today)
+    filled = []
+    if kind == "session":
+        facts = today_facts(cfg, slug)
+        md, filled = fill(md, facts)
+    if existed and not filled:
+        print(f"{rel} exists; nothing left to fill from the record (its blanks are filled, or today has no rows)")
         return OK
     d.mkdir(parents=True, exist_ok=True)
-    H.write_text(p, (SHEET if kind == "sheet" else SESSION).format(title=title, date=today))
-    print(f"wrote {p.relative_to(cfg.home).as_posix()}")
+    H.write_text(p, md)
+    print(f"{'filled' if existed else 'wrote'} {rel}" + (f": {', '.join(filled)} from the record" if filled else ""))
+    if kind == "session" and not facts["close"]:
+        print(f"no close recorded today: after `{H.PROG} close {slug} ...`, run this again to fill the close "
+              "and what the next session opens on")
     return OK
 
 

@@ -103,6 +103,7 @@ def close(cfg, topic, three=(), fuzzy="", perceived=None, ideas=(), **counts) ->
     from . import notes as N                # the lesson's notes join the one page to read them from
     why = N.rebuild_quietly(cfg)
     print(why or f"notes page refreshed: {(cfg.home / N.SITE / 'index.html').resolve().as_uri()}")
+    print(f"printout: `{H.PROG} print {topic} --scaffold session` fills its ideas, close and next opener from this")
     return OK
 
 
