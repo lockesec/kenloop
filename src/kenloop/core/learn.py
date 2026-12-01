@@ -1075,6 +1075,13 @@ def question_depth(cfg, slug, c: dict, mode: str) -> str:
     return concept_setting(cfg, slug, c, "depth") or row_depth({"mode": mode})
 
 
+def taught_today(c: dict) -> bool:
+    """Taught today and its first cold recall not yet due: today is a teaching day for it, and a
+    quiz on it now is a repeat with no credit (ledger row 53)."""
+    today = H.today().isoformat()
+    return c.get("last_taught") == today and (c.get("due") or "") > today
+
+
 def taught(cfg, slug, concept, note="", quiet=False, depth="") -> dict:
     """Record that a concept was taught today (mode teach). No credit, streak or schedule."""
     state = load_state(cfg, slug)

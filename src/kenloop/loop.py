@@ -371,7 +371,9 @@ def _rule_study(c) -> None:
         except (NotEvaluable, UsageError):
             continue
         for i, n in enumerate(SG.frontier(g)):
-            kind = 0 if n.ladders else 1 if n.recall_missed else 2 if n.part_of in g.nodes else 3
+            if L.taught_today(cons.get(n.cid, {})):
+                continue                    # taught today: its first cold recall is tomorrow, not now
+            kind =0 if n.ladders else 1 if n.recall_missed else 2 if n.part_of in g.nodes else 3
             passing = by_intent and O.concept_setting(cfg, t, cons.get(n.cid, {}), "intent") == "pass"
             ready.append((kind, MK.RANK.get(n.mark, 2), passing, n.rung if n.rung is not None else 99, t, i, n,
                           bool(bank.get(n.cid))))
@@ -446,8 +448,15 @@ def _rule_fallback(c) -> None:
         for e in out:
             if e["rule"] in JOB_RULES:
                 e.update(status="off", detail=f"focused on {topic}: job-search rules are off", argv=[], reason="")
-        add("fallback", "fired", "fallback", _cl("talk", topic),
-            f"nothing else is ripe in {topic}; go over a concept together", complete=False)
+        try:
+            cons = L.load_state(cfg, topic)["concepts"]
+        except (NotEvaluable, UsageError):
+            cons = {}
+        today = sorted(k for k, c in cons.items() if L.taught_today(c))
+        why = (f"taught today: {', '.join(today)} (first cold recall {cons[today[0]]['due']}); nothing else is "
+               f"ripe in {topic}: stop here, or go over another concept together" if today
+               else f"nothing else is ripe in {topic}; go over a concept together")
+        add("fallback", "fired", "fallback", _cl("talk", topic), why, complete=False)
     elif lane == "interest":
         for e in out:
             if e["rule"] in JOB_RULES:

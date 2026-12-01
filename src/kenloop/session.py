@@ -303,8 +303,16 @@ def _ideas_in_play(cfg, slug, cons, step) -> None:
         under += [(ref, HT.height(cfg, *ref.split("/", 1))) for ref, _up in (g.nodes[k].elsewhere if k in g.nodes else [])]
         print(f"    {k}: {n} {label} at {d} ({why})"
               + (f"; rests on {', '.join(f'{u} ({h[0]} {h[1]})' for u, h in under)}" if under else ""))
-        if first is None:
+        if first is None and not L.taught_today(cons[k]):
             first = (k, n, label, d, under)
+    today = [k for k in play if L.taught_today(cons[k])]
+    if today:                       # a teaching day reads as one: no cold recall of what was just taught
+        said = ", ".join(f"{k}; first cold recall {cons[k]['due']}" for k in today)
+        print(f"  taught today: {said}"
+              " (a quiz on it today is a repeat, no credit)")
+    if first is None:
+        print("  mode: nothing else in play here today; stop, or teach the next idea on the scale")
+        return
     k, n, label, d, under = first
     intent = O.concept_setting(cfg, slug, cons[k], "intent") or "understand"
     name, how = MOVES[(intent, n)]

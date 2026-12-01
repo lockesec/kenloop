@@ -100,3 +100,34 @@ def test_every_learner_note_shows_but_only_the_last_topic_notes(t, home, capsys)
     out = capsys.readouterr().out
     assert "learner fact 0" in out and "learner fact 4" in out
     assert "topic note 0" not in out and "topic note 4" in out
+
+
+def test_a_teaching_day_reads_as_teaching_not_recall(t, home, capsys):
+    """Ledger row 53: right after `ken taught`, session said `mode: recall, open with cold recall` and
+    `next here: ken talk` for a concept whose first recall is tomorrow."""
+    L.taught(t, "t", "workloads:embeddings", quiet=True)
+    capsys.readouterr()
+    SS.session(t, "t")
+    out = capsys.readouterr().out
+    assert "taught today: workloads:embeddings; first cold recall 2030-03-21" in out
+    assert "open with cold recall" not in out
+    next_line = next(ln for ln in out.splitlines() if "next here:" in ln)
+    assert "workloads:embeddings" not in next_line.split("(")[0]     # not offered again today
+    assert run(home, "next", "--topic", "t")[0] == 0
+    cmd, _, why = capsys.readouterr().out.partition(" \u2014 ")
+    assert "workloads:embeddings" not in cmd and "taught today: workloads:embeddings" in why
+
+
+def test_a_concept_taught_on_an_earlier_day_still_opens_with_recall(t, home, capsys):
+    """The other direction: once the teaching day is over, recall is the move again."""
+    L.taught(t, "t", "workloads:embeddings", quiet=True)
+    import kenloop.core.home as H
+    real = H.today
+    H.today = lambda: real() + __import__("datetime").timedelta(days=1)
+    try:
+        capsys.readouterr()
+        SS.session(t, "t")
+        out = capsys.readouterr().out
+    finally:
+        H.today = real
+    assert "taught today" not in out
