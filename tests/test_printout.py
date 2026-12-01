@@ -136,6 +136,19 @@ def test_bold_around_a_code_span_still_pairs():
     assert "<code>**not bold**</code>" in h and "<em>a <code>b</code> c</em>" in h and "\x00" not in h
 
 
+def test_a_branch_block_is_a_labelled_box_and_the_rest_flows_on():
+    """Seth 2026-11-30: a tangent stays in the session where it happened, marked so it can be skipped."""
+    md = ("Q: potholes?\n\n:::branch ai-internals (deeper than the exam)\n### You\n\n> how does **translation** work?\n\n"
+          "| a | b |\n|---|---|\n| 1 | 2 |\n:::\n\nBack to the potholes.\n")
+    h = P.render(md)
+    assert '<aside class="branch"><p class="branch-label">Branch: ai-internals (deeper than the exam)</p>' in h
+    assert "<blockquote><p>how does <strong>translation</strong> work?</p></blockquote>" in h
+    assert h.index("<table>") < h.index("</aside>") < h.index("<p>Back to the potholes.</p>")
+    assert ":::" not in h
+    assert "Branch: a detour" in P.render(":::branch\nx\n:::\n")             # no label, still marked
+    assert "<pre><code>:::branch\n:::</code></pre>" in P.render("```\n:::branch\n:::\n```\n")   # code stays code
+
+
 def test_a_pipe_in_a_recorded_value_cannot_break_the_table():
     md, filled = P.fill(P.SESSION.format(title="T", date="d"), {"ideas": "a | b", "mode": "", "close": "", "next": []})
     assert "| ideas | a / b |" in md and filled == ["ideas"]

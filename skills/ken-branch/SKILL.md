@@ -27,6 +27,10 @@ tool offer is decided with `--source scout:N` / `--source KEY` (`--by tool`, or 
 they raised it first). Record every offer, the declined ones too: `ken branch <topic>` reads them
 back as offer quality. Pieces nest at most two deep.
 
+In a printout, the detour's teaching goes inside `:::branch <decision or topic>` ... `:::`, where it
+happened, so the conversation keeps its thread and a reader can skip it. A detour that belongs to
+another topic is written up there too (its own foundations note); the printout keeps only the talk.
+
 Once a concept has pieces, ask them to recall the pieces from memory before teaching the whole
 again: `ken recall <topic> <concept> --listed "first; second"`. `ken map <topic>` shows each
 concept climbed, ready, or waiting on its pieces.

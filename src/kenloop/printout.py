@@ -12,7 +12,9 @@ Writing them takes judgement, so the tutor writes them; `ken print` only does th
 
 The HTML is self-contained (inline style, no scripts, nothing fetched) and rendered by a small
 Markdown reader in this module: headings, paragraphs, lists, tables, quotes, code, rules, bold,
-italic, inline code and links. A session scaffold is prefilled with what ken already knows: the
+italic, inline code and links, plus one block of its own: `:::branch <where it leads>` ... `:::`
+sets a detour off in a labelled box, so a session keeps the conversation as it went and a reader
+studying for the exam can see what to skip. A session scaffold is prefilled with what ken already knows: the
 ideas and modes today's log rows touched, the day's `close` (three things, fuzzy point, felt) and
 what the next session opens on (the fuzzy point, then each idea taught today and when its first
 cold recall is due). Only a blank still exactly as the template wrote it is filled, so running it
@@ -106,6 +108,8 @@ table{border-collapse:collapse;width:100%;font-size:9.5pt;margin:.5em 0}tr{page-
 th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}th{background:#eee}
 pre,code{font:9pt/1.35 Menlo,Consolas,monospace}pre{background:#f5f5f5;padding:6px;white-space:pre-wrap}
 blockquote{border-left:3px solid #4a7;margin:.4em 0;padding:.1em .8em;background:#f3faf5}
+aside.branch{border:1px dashed #888;border-left:4px solid #888;margin:1em 0;padding:.2em 1em;background:#f7f7f7;color:#333}
+aside.branch>.branch-label{font:bold 9pt/1.3 Helvetica,Arial,sans-serif;text-transform:uppercase;letter-spacing:.04em;color:#666}
 @page{margin:.6in}
 """
 
@@ -113,6 +117,8 @@ BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-brows
 _RULE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 _HEAD = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _ITEM = re.compile(r"^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$")
+_BRANCH = re.compile(r"^\s*:::\s*branch\b(.*)$")
+_BRANCH_END = re.compile(r"^\s*:::\s*$")
 _ROW = re.compile(r"^\s*\|.*\|\s*$")
 _SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
 
@@ -245,6 +251,18 @@ def render(md: str) -> str:
             flush()
             n = len(h.group(1))
             out.append(f"<h{n}>{_inline(h.group(2))}</h{n}>")
+            i += 1
+            continue
+        br = _BRANCH.match(ln)
+        if br:
+            flush()
+            body, i = [], i + 1
+            while i < len(lines) and not _BRANCH_END.match(lines[i]):
+                body.append(lines[i])
+                i += 1
+            label = _inline(br.group(1).strip()) if br.group(1).strip() else "a detour"
+            out.append(f'<aside class="branch"><p class="branch-label">Branch: {label}</p>'
+                       + render("\n".join(body)) + "</aside>")
             i += 1
             continue
         if _RULE.match(ln):
