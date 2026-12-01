@@ -119,6 +119,23 @@ def test_a_session_scaffold_is_prefilled_from_the_record_and_refills_only_blanks
     assert "nothing left to fill" in capsys.readouterr().out and p.read_text() == md
 
 
+def test_a_table_indented_under_a_bullet_renders_as_a_table_inside_it():
+    """Dogfood 2026-11-30: every AI-901 foundations note showed its table as one line of pipes."""
+    md = ("- **The four tasks** (checkout):\n  | task | output |\n  |---|---|\n  | classify | one label |\n"
+          "  then more prose\n- next item\n")
+    h = P.render(md)
+    assert "|---" not in h and h.count("<li>") == 2
+    assert "<li><strong>The four tasks</strong> (checkout):<table>" in h
+    assert "<td>classify</td><td>one label</td>" in h and "</table>then more prose</li>" in h
+
+
+def test_bold_around_a_code_span_still_pairs():
+    """Dogfood 2026-11-30: **`ago(timespan)`** and **Reader on `Production`** showed their asterisks."""
+    h = P._inline("**`ago(t)`** returns, **Reader on `Prod`** sees, `**not bold**` stays, *a `b` c*")
+    assert "<strong><code>ago(t)</code></strong>" in h and "<strong>Reader on <code>Prod</code></strong>" in h
+    assert "<code>**not bold**</code>" in h and "<em>a <code>b</code> c</em>" in h and "\x00" not in h
+
+
 def test_a_pipe_in_a_recorded_value_cannot_break_the_table():
     md, filled = P.fill(P.SESSION.format(title="T", date="d"), {"ideas": "a | b", "mode": "", "close": "", "next": []})
     assert "| ideas | a / b |" in md and filled == ["ideas"]

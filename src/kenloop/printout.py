@@ -127,17 +127,21 @@ def _emphasis(s: str) -> str:
 
 def _inline(text: str) -> str:
     """Escape and mark up. Code spans and links are cut out first, so nothing inside a code span is
-    touched and emphasis never reaches into a link's address; plain text gets bold and italic."""
-    out, at = [], 0
-    for m in _SPAN.finditer(text):
-        out.append(_emphasis(html.escape(text[at:m.start()], quote=False)))
+    touched and emphasis never reaches into a link's address; plain text gets bold and italic.
+    Each span is a placeholder while emphasis runs over the whole line, so **bold around a `span`**
+    still pairs its markers across the span."""
+    text = text.replace("\x00", "")
+    spans = []
+
+    def hold(m):
         if m.group(1):
-            out.append(f"<code>{html.escape(m.group(2), quote=False)}</code>")
+            spans.append(f"<code>{html.escape(m.group(2), quote=False)}</code>")
         else:
-            out.append(_link(_emphasis(html.escape(m.group(3), quote=False)), m.group(4)))
-        at = m.end()
-    out.append(_emphasis(html.escape(text[at:], quote=False)))
-    return "".join(out)
+            spans.append(_link(_emphasis(html.escape(m.group(3), quote=False)), m.group(4)))
+        return f"\x00{len(spans) - 1}\x00"
+
+    marked = _emphasis(html.escape(_SPAN.sub(hold, text), quote=False))
+    return re.sub(r"\x00(\d+)\x00", lambda m: spans[int(m.group(1))], marked)
 
 
 def _link(label: str, url: str) -> str:
@@ -185,6 +189,28 @@ def _uncomment(md: str) -> str:
         out.append(m.group(0))
         at = m.end()
     out.append(re.sub(r"<!--.*?-->", "", md[at:], flags=re.S))
+    return "".join(out)
+
+
+def _item(parts: list) -> str:
+    """One list item's lines: wrapped prose joins with spaces; a table indented under the item
+    (a | row followed by a --- separator) renders as a table inside it, not as joined pipe text."""
+    out, prose, j = [], [], 0
+    while j < len(parts):
+        if _ROW.match(parts[j]) and j + 1 < len(parts) and _SEP.match(parts[j + 1]):
+            if prose:
+                out.append(_inline(" ".join(prose)))
+                prose = []
+            k = j + 2
+            while k < len(parts) and _ROW.match(parts[k]):
+                k += 1
+            out.append(render("\n".join(parts[j:k])))
+            j = k
+            continue
+        prose.append(parts[j])
+        j += 1
+    if prose:
+        out.append(_inline(" ".join(prose)))
     return "".join(out)
 
 
@@ -253,13 +279,13 @@ def render(md: str) -> str:
             while i < len(lines):
                 m = _ITEM.match(lines[i])
                 if m:
-                    items.append(m.group(3))
+                    items.append([m.group(3)])
                 elif lines[i].startswith((" ", "\t")) and lines[i].strip() and items:
-                    items[-1] += " " + lines[i].strip()      # a wrapped item continues
+                    items[-1].append(lines[i].strip())       # a wrapped item continues
                 else:
                     break
                 i += 1
-            out.append(f"<{tag}>" + "".join(f"<li>{_inline(x)}</li>" for x in items) + f"</{tag}>")
+            out.append(f"<{tag}>" + "".join(f"<li>{_item(x)}</li>" for x in items) + f"</{tag}>")
             continue
         para.append(ln.strip())
         i += 1
