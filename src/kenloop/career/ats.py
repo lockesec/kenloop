@@ -429,6 +429,12 @@ def resume_text(path: Path) -> str:
               "(pandoc -t plain, detex)")
         raw = raw.replace("\r\n", "\n").replace("\r", "\n")      # CRLF and CR line endings read as LF
         raw = re.sub(r"(?<!\\)%[^\n]*(?:\n[ \t]*)?", "", raw)       # a comment eats its line break too
+        # the preamble names packages and classes, never the learner (\usepackage{TLCresume} read as a
+        # claim, ledger row 65): drop it when the body is marked, and any loader command elsewhere
+        body = re.search(r"\\begin\{document\}", raw)
+        if body:
+            raw = raw[body.end():]
+        raw = re.sub(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(\[[^\]]*\])?\s*\{[^{}]*\}", " ", raw)
         raw = re.sub(r"\n[ \t]*(?=\n)", "\n", raw)                   # a white-space line is a blank line
         raw = re.sub(r"(?<!\n)\n(?!\n)", " ", raw)                     # a single line break is a space in LaTeX
         raw = re.sub(r"\\\\(\[[^\]\n]{0,200}\])?\*?", "\n", raw)       # two backslashes are a line break, not a command glued to the next word
