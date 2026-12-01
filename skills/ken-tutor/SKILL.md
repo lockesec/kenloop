@@ -63,6 +63,10 @@ it. What you could not read goes under "From memory, not checked", and you say s
    height and one `mode:` line with `how:`, computed from the height and the line's intent. For
    `understand` or unset, use `ken-climb`: long explanations the learner interrupts, each chunk closed
    by one act of theirs. For `pass`, drill and exam toward exam level. A syllabus line's own intent wins for that idea.
+   **A cert topic defaults to `pass`, depth `exam`; a depth branch inside it is `:: scope:depth`** (or its own
+   topic via `ken move`). When the session prints `exam readiness NOT MEASURED`, say so to the learner
+   before teaching: recalls on understand/mechanism lines do not tell them where they stand on the exam.
+   Setting a cert topic to understand is their call, never the tutor's default.
 3. **Then the tool's suggestion** (`next here:` in the session view).
 
 **Say the mode in one line before the first turn**, copied from the session's `mode:` line or from

@@ -184,6 +184,7 @@ def session(cfg, slug, brief=False) -> int:
     over = sum(1 for c in cons.values() if O.concept_setting(cfg, slug, c, "intent") not in ("", intent))
     print(f"  intent: {intent or 'not set'}" + (f" ({over} concept(s) differ, by line or rung)" if over else "")
           + f"; depth: {depth or 'not set'}")
+    _exam_drift(cfg, slug, conf, cons)
     fo = FO.current(cfg)
     if fo["focus"] != FO.AUTO:
         print(f"  focus: {fo['focus']}" + ("" if fo["focus"] in (slug, L.lane_of(cfg, slug)) else
@@ -278,6 +279,27 @@ def session(cfg, slug, brief=False) -> int:
     print(f"  record: taught -> `{H.PROG} taught {slug} CONCEPT`; a graded dialogue -> "
           f"`{H.PROG} talk {slug} CONCEPT --protocol`; a note on how this learner learns -> `{H.PROG} note {slug} \"...\"`")
     return OK
+
+
+def is_cert(conf: dict) -> bool:
+    """A topic studied toward an exam: the cert outlet, or a Certification origin."""
+    return L.has_outlet(conf, "cert") or str(conf.get("origin", "")).strip().lower() == "certification"
+
+
+def _exam_drift(cfg, slug, conf, cons) -> None:
+    """XB-CC-310.c: a cert topic whose exam lines are set to understand (or taught at mechanism depth
+    or deeper) grades depth the exam never asks, so its record cannot say where the learner stands at
+    the exam's level. Say so, and how to split. A curiosity topic is never warned."""
+    if not is_cert(conf):
+        return
+    drift = [k for k, c in cons.items() if c.get("scope", "exam") != "depth"
+             and (O.concept_setting(cfg, slug, c, "intent") == "understand"
+                  or O.concept_setting(cfg, slug, c, "depth") in ("mechanism", "first-principles"))]
+    if drift:
+        print(f"  exam readiness NOT MEASURED: {len(drift)} exam-scope concept(s) set to understand/mechanism "
+              f"(e.g. {drift[0]}); recalls there grade depth the exam does not ask. Split: mark the depth "
+              f"on-ramps `:: scope:depth` (or `{H.PROG} move` them to their own topic) and set the exam lines "
+              f"intent pass, depth exam (`{H.PROG} settings {slug} --intent pass --depth exam`)")
 
 
 def _ideas_in_play(cfg, slug, cons, step) -> None:

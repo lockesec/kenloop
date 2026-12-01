@@ -131,3 +131,44 @@ def test_a_concept_taught_on_an_earlier_day_still_opens_with_recall(t, home, cap
     finally:
         H.today = real
     assert "taught today" not in out
+
+
+CERT_SYL = """# C
+
+## Concepts
+- d1 :: Fairness :: describe fairness considerations
+- d1 :: Attention :: how attention weighs tokens :: scope:depth
+"""
+
+
+def _cert(cfg, home, slug, origin):
+    L.plan(cfg, slug, outlets=("career",))
+    (home / "topics" / slug / "syllabus.md").write_text(CERT_SYL)
+    conf = L.load_config(cfg, slug)
+    conf["origin"] = origin
+    L.save_config(cfg, slug, conf)
+    L.sync(cfg, slug, quiet=True)
+
+
+def test_a_cert_topic_set_to_understand_warns_exam_readiness_is_unmeasured(t, home, capsys):
+    """XB-CC-310.c (ledger row 62): ai-901 ran on understand/mechanism for a month; recalls graded
+    depth the exam never asks, and nothing said exam readiness was not being measured."""
+    _cert(t, home, "c", "Certification")
+    run(home, "settings", "c", "--intent", "understand", "--depth", "mechanism")
+    capsys.readouterr()
+    SS.session(t, "c")
+    out = capsys.readouterr().out
+    assert "exam readiness NOT MEASURED: 1 exam-scope concept(s) set to understand/mechanism" in out
+    assert "scope:depth" in out and "intent pass" in out
+    run(home, "settings", "c", "--intent", "pass", "--depth", "exam")
+    capsys.readouterr()
+    SS.session(t, "c")
+    assert "exam readiness NOT MEASURED" not in capsys.readouterr().out      # the depth line is scope:depth: fine
+
+
+def test_a_curiosity_topic_set_to_understand_never_warns(t, home, capsys):
+    _cert(t, home, "k", "")
+    run(home, "settings", "k", "--intent", "understand", "--depth", "mechanism")
+    capsys.readouterr()
+    SS.session(t, "k")
+    assert "exam readiness" not in capsys.readouterr().out
