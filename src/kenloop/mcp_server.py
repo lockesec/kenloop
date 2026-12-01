@@ -175,6 +175,11 @@ def b_cert_exam(a):
     return argv
 
 
+def b_notes(a):
+    t = _ident(a, "slug", SLUG, "topic slug", required=False)
+    return ["notes"] + ([t] if t else [])
+
+
 def b_doctor(a):
     return ["doctor"]
 
@@ -249,6 +254,10 @@ TOOLS = {
     "ken_cert_exam": (b_cert_exam, "Draw a practice exam from a topic's question bank, across domains by size "
                                    "(ken cert exam). Read only: record each graded answer with ken_record.",
                       _schema({"slug": _S, "n": {"type": "integer", "minimum": 1, "maximum": 200}}, ["slug"])),
+    "ken_notes": (b_notes, "Every note the tutor has written - printouts, foundations, reading notes, "
+                           "dialogues - by topic and kind, newest first, with paths (ken notes). Read only; "
+                           "the learner reads them all from <home>/notes/index.html.",
+                  _schema({"slug": _S})),
     "ken_doctor": (b_doctor, "Health of the study home and its sidecars (ken doctor; no --fix). Read only.",
                    _schema({})),
     "ken_jobs_board": (b_jobs_board, "Every tracked role in one table (ken jobs board). Read only.", _schema({})),

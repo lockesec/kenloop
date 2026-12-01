@@ -100,6 +100,9 @@ def close(cfg, topic, three=(), fuzzy="", perceived=None, ideas=(), **counts) ->
         from . import session as SS
         SS.note(cfg, topic, f"fuzzy: {row['fuzzy']}")
     print(f"then the tutor's review: `{H.PROG} gaps {topic} --review`")
+    from . import notes as N                # the lesson's notes join the one page to read them from
+    why = N.rebuild_quietly(cfg)
+    print(why or f"notes page refreshed: {(cfg.home / N.SITE / 'index.html').resolve().as_uri()}")
     return OK
 
 

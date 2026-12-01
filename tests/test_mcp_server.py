@@ -24,7 +24,7 @@ def test_the_handshake_and_the_tool_list():
     r = M.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
     assert r["result"]["protocolVersion"] == "2025-06-18" and r["result"]["serverInfo"]["name"] == "kenloop"
     names = {t["name"] for t in M.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
-    assert {"ken_session", "ken_next", "ken_record", "ken_cert_exam", "ken_jobs_check_claims"} <= names
+    assert {"ken_session", "ken_next", "ken_record", "ken_cert_exam", "ken_jobs_check_claims", "ken_notes"} <= names
     assert M.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert M.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rm"}})["error"]["code"] == -32602
 

@@ -114,9 +114,12 @@ For quizzes, use the [tutor rules](docs/tutor-rules.md); once you have a questio
 `ken quiz black-holes --interactive` runs without an assistant. `ken brief black-holes`
 prints the instructions and format for building that bank.
 
+Every note a tutor writes (printouts, foundations, reading notes, dialogues) is listed by `ken notes`
+and rendered to one page, `<home>/notes/index.html`, which `ken close` rebuilds after each lesson.
+
 With Claude Code, copy the [skills/](skills/) folder's `ken-*` skills into `~/.claude/skills/`.
 The package also installs `ken-mcp`, a stdio MCP server with a fixed set of `ken` verbs (session, next,
-board, due, mastery, talk, cert exam, doctor, the jobs board, show and check-claims; record, taught and
+board, due, mastery, talk, notes, cert exam, doctor, the jobs board, show and check-claims; record, taught and
 note write): `claude mcp add kenloop -- ken-mcp`. It validates every value, never takes a path outside
 the study home or a flag from the model, and reads ken's exit codes as answers (2 is NOT EVALUABLE).
 The skills, the rule documents and the demo live in the repository, not in the installed

@@ -6,6 +6,9 @@
 "re-teach first" in the stored state, so state written by an older ken reads as drift (exit 3) until it
 is rebuilt from the log.
 
+- **`ken notes`: every note in one place.** Printouts, foundations, reading notes and dialogues, listed
+  per topic newest first; `--html` renders them all to `<home>/notes/index.html`, and `ken close` rebuilds
+  that page after every lesson.
 - **`ken-mcp`: an MCP server for assistants.** A fixed allowlist of ken verbs over stdio (stdlib only,
   argv, never a shell): values are validated before ken runs, a value starting with `-` and a path
   outside the study home are refused, output is clipped, and ken's exit codes come back as answers.

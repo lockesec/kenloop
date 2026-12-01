@@ -22,6 +22,7 @@ MODULES = (
     "kenloop.session",             # ken session, ken note, ken taught
     "kenloop.journal",             # ken close, ken sessions
     "kenloop.printout",            # ken print: reference sheet and session printouts as pages
+    "kenloop.notes",               # ken notes: every note a topic collected, one page to read them
     "kenloop.gaps",                # ken gap, ken gaps: misses the teaching caused (tutor_gaps.jsonl)
     "kenloop.scouts",              # ken scout: predicted branches, offered and scored (scouts.jsonl)
     "kenloop.certs",               # ken cert exam | passed | exam-date
