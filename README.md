@@ -115,6 +115,10 @@ For quizzes, use the [tutor rules](docs/tutor-rules.md); once you have a questio
 prints the instructions and format for building that bank.
 
 With Claude Code, copy the [skills/](skills/) folder's `ken-*` skills into `~/.claude/skills/`.
+The package also installs `ken-mcp`, a stdio MCP server with a fixed set of `ken` verbs (session, next,
+board, due, mastery, talk, cert exam, doctor, the jobs board, show and check-claims; record, taught and
+note write): `claude mcp add kenloop -- ken-mcp`. It validates every value, never takes a path outside
+the study home or a flag from the model, and reads ken's exit codes as answers (2 is NOT EVALUABLE).
 The skills, the rule documents and the demo live in the repository, not in the installed
 package, so clone it for them: `git clone https://github.com/lockesec/kenloop`.
 `ken-tutor` is the router: it starts each session with `ken session` (which shows your learner profile,

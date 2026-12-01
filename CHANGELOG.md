@@ -6,6 +6,15 @@
 "re-teach first" in the stored state, so state written by an older ken reads as drift (exit 3) until it
 is rebuilt from the log.
 
+- **`ken-mcp`: an MCP server for assistants.** A fixed allowlist of ken verbs over stdio (stdlib only,
+  argv, never a shell): values are validated before ken runs, a value starting with `-` and a path
+  outside the study home are refused, output is clipped, and ken's exit codes come back as answers.
+  Register it with `claude mcp add kenloop -- ken-mcp`.
+- **A teaching day reads as teaching.** After `ken taught`, `session` says `taught today: X; first cold
+  recall DATE` and `next` no longer offers X again that day.
+- **A cert topic warns when its exam lines are set to understand.** `session` prints `exam readiness NOT
+  MEASURED` and how to split the depth lines out (`:: scope:depth` or `ken move`).
+- **check-claims skips the LaTeX preamble**: `\usepackage{...}` names are no longer read as claims.
 - **The tool offers branches from quiz records, not only dialogues.** A partial whose `--piece` names
   nothing on the syllabus, and the same `--etype` open twice on one concept, are now offers; a single
   miss is still only re-taught. Short names (TLS, SQL, L2, SVD, dot) now count as named on the

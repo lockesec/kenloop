@@ -35,6 +35,7 @@ Issues = "https://github.com/lockesec/kenloop/issues"
 [project.scripts]
 kenloop = "kenloop.cli:main"
 ken = "kenloop.cli:main"
+ken-mcp = "kenloop.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
