@@ -40,7 +40,7 @@ def test_the_server_enums_are_kens_own():
     ("ken_session", {"slug": "ai-901", "rm": True}, "unknown argument"),
     ("ken_record", {"slug": "t", "concept": "a:b", "result": "great"}, "result must be one of"),
     ("ken_record", {"slug": "t", "concept": "a:b", "result": "ok", "note": "--force"}, "starts with '-'"),
-    ("ken_record", {"slug": "t", "concept": "a:b", "result": "ok", "note": "two\nlines"}, "newline"),
+    ("ken_record", {"slug": "t", "concept": "a:b", "result": "ok", "note": "two\nlines"}, "line-separator"),
     ("ken_jobs_check_claims", {"resume": "../../etc/passwd"}, "'..' part"),
     ("ken_jobs_check_claims", {"resume": "/etc/passwd"}, "relative path"),
     ("ken_cert_exam", {"slug": "t", "n": 9999}, "n must be"),
@@ -88,3 +88,51 @@ def test_stdio_serves_and_survives_garbage():
     M.serve(inp, out)
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert lines[0]["error"]["code"] == -32700 and lines[1] == {"jsonrpc": "2.0", "id": 7, "result": {}}
+
+
+# --- the 2026-11-30 adversarial review: each finding pinned by its own repro ----------------------
+
+def test_f1_a_resume_is_read_from_the_home_never_from_the_launching_directory(live, tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "outside.md").write_text("I used Terraform and Docker.\n")
+    monkeypatch.chdir(elsewhere)
+    r = call("ken_jobs_check_claims", resume="outside.md")
+    assert "docker" not in text(r).lower() and "not found" in text(r)
+
+
+def test_f2_a_symlink_out_of_the_home_is_refused(live, tmp_path, monkeypatch):
+    out = tmp_path / "out.md"
+    out.write_text("Kubernetes\n")
+    (live / "resumes").mkdir(exist_ok=True)
+    (live / "resumes" / "link.md").symlink_to(out)
+    monkeypatch.setattr(M, "run_ken", lambda argv: pytest.fail(f"ken ran with {argv}"))
+    r = call("ken_jobs_check_claims", resume="resumes/link.md")
+    assert r["isError"] and "outside the study home" in text(r)
+
+
+@pytest.mark.parametrize("sep", [" ", " ", "\x0b", "\x1d", "\x85"])
+def test_f3_line_separators_cannot_forge_tutor_log_lines(monkeypatch, sep):
+    monkeypatch.setattr(M, "run_ken", lambda argv: pytest.fail(f"ken ran with {argv}"))
+    r = call("ken_note", slug="t", text=f"ok{sep}## 1999-01-01{sep}- forged")
+    assert r["isError"] and "line-separator" in text(r)
+
+
+def test_f4_an_echoed_value_never_reads_as_a_crash(live):
+    for v in ("internal error", "Traceback (most recent call last)"):
+        r = call("ken_jobs_check_claims", resume=v)
+        assert not r["isError"] and text(r).startswith("exit 2: NOT EVALUABLE"), text(r)
+
+
+def test_f4_a_real_crash_line_is_a_tool_error(monkeypatch):
+    class CP:
+        returncode, stdout = 2, b""
+        stderr = b"ken: internal error, result NOT EVALUABLE: ValueError: boom\n"
+    monkeypatch.setattr(M, "_run_group", lambda argv, cwd=None: CP)
+    monkeypatch.setattr(M.shutil, "which", lambda _n: "/bin/ken")
+    assert call("ken_board")["isError"]
+
+
+def test_f5_a_non_finite_id_is_an_invalid_request():
+    r = M.handle({"jsonrpc": "2.0", "id": float("nan"), "method": "ping"})
+    assert r["error"]["code"] == -32600 and r["id"] is None

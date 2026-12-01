@@ -7,8 +7,11 @@ started with. The contract, short form (the same as crossbox's server):
 
   * a fixed verb allowlist; no free-form command, flag or path;
   * every value is validated first; a value that starts with "-" is refused;
-  * the one path argument (a resume for check-claims) must be relative, inside the home,
-    with no ".." part;
+  * the one path argument (a resume for check-claims) must be relative, with no ".." part,
+    and must RESOLVE inside the home (symlinks followed); ken runs from the home, so a file
+    in the launching directory can never be read in its place;
+  * text values refuse control and line-separator characters (U+2028 and kin would forge
+    lines in the tutor log, which ken reads with splitlines);
   * ken's own exit codes are answers: 0 ok, 1 findings or refused, 2 NOT EVALUABLE,
     3 drift, 64 usage; anything else, a death by signal or a traceback is a tool error
     that carries the output; a timeout or a missing `ken` is NOT EVALUABLE;
@@ -22,12 +25,15 @@ starting with "--" or holding quotes broke the call, and a full board flooded th
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import unicodedata
+from pathlib import Path
 
 SUPPORTED = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_MESSAGE = 1 << 20
@@ -47,6 +53,16 @@ DEPTHS = ("exam", "mechanism", "first-principles")
 LABELS = {0: "ok", 1: "findings or refused (an answer, not a tool failure)",
           2: "NOT EVALUABLE: ken could not look; this is not a pass",
           3: "DRIFT: the record disagrees with its log", 64: "usage error (an answer: the call was malformed)"}
+
+
+def study_home() -> Path:
+    """The home ken itself would use ($KENLOOP_HOME, then XDG, then the default): the server passes
+    it to ken explicitly and runs ken from it, so the two can never disagree about where it is."""
+    from .core.home import resolve_home
+    return resolve_home()[0]
+
+
+CRASH = re.compile(r"^(?:ken: internal error, result NOT EVALUABLE:|Traceback \(most recent call last\):$)", re.M)
 
 
 class Refused(Exception):
@@ -92,8 +108,8 @@ def _text(a, name, required=True):
         raise Refused(f"{name} is empty")
     if v.lstrip().startswith("-"):
         raise Refused(f"{name} starts with '-'")
-    if "\x00" in v or "\n" in v or "\r" in v:
-        raise Refused(f"{name} contains a NUL or newline")
+    if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in v):
+        raise Refused(f"{name} contains a control or line-separator character")
     if len(v) > MAX_TEXT:
         raise Refused(f"{name} is longer than {MAX_TEXT} characters")
     return v
@@ -114,7 +130,12 @@ def _relpath(a, name):
         raise Refused(f"{name} must be a relative path inside the study home")
     if any(part in ("", "..") for part in v.split("/")):
         raise Refused(f"{name} may not hold an empty or '..' part")
-    return v
+    home = study_home().resolve()
+    try:
+        (home / v).resolve().relative_to(home)
+    except ValueError:
+        raise Refused(f"{name} resolves outside the study home (a symlink?)") from None
+    return str(home / v)
 
 
 # --- the verbs ---------------------------------------------------------------------------
@@ -267,13 +288,17 @@ def run_ken(argv):
     if not exe:
         return _answer("NOT EVALUABLE: the `ken` command is not on PATH (pip install kenloop).")
     try:
-        cp = _run_group([exe, *argv])
+        home = study_home()
+        cp = _run_group([exe, "--home", str(home), *argv], cwd=home if home.is_dir() else None)
     except subprocess.TimeoutExpired:
         return _answer(f"NOT EVALUABLE: ken did not answer within {TIMEOUT:g} s.")
     except (OSError, ValueError) as e:
         return _answer(f"NOT EVALUABLE: could not run ken: {getattr(e, 'strerror', None) or type(e).__name__}.")
+    raw_err = cp.stderr.decode("utf-8", "replace")
     out, err, rc = _clip(cp.stdout), _clip(cp.stderr), cp.returncode
-    crashed = "Traceback (most recent call last)" in err or "internal error" in err
+    # ken's own crash line, or a Python traceback, at the START of a line of the whole stream: an
+    # echoed value can never start a line (values hold no line breaks) - F4 of the 11-30 review
+    crashed = bool(CRASH.search(raw_err))
     if rc in LABELS and not crashed:
         label, error = LABELS[rc], False
     elif crashed:
@@ -290,9 +315,9 @@ def run_ken(argv):
     return _answer("\n".join(parts), error)
 
 
-def _run_group(argv):
+def _run_group(argv, cwd=None):
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         shell=False, start_new_session=os.name == "posix")
+                         shell=False, cwd=cwd, start_new_session=os.name == "posix")
     try:
         out, err = p.communicate(timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
@@ -330,7 +355,8 @@ def handle(msg):
     if "id" not in msg:
         return None
     mid, method, params = msg.get("id"), msg.get("method"), msg.get("params")
-    if not isinstance(method, str) or isinstance(mid, (dict, list, bool)):
+    if not isinstance(method, str) or isinstance(mid, (dict, list, bool)) or (
+            isinstance(mid, float) and not math.isfinite(mid)):
         return _err(None, -32600, "invalid request")
     if method == "initialize":
         want = params.get("protocolVersion") if isinstance(params, dict) else None
