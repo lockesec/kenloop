@@ -80,6 +80,12 @@ ken session SLUG [--brief]        start a study session: settings, scale, the id
 ken taught SLUG CONCEPT [--note]  record that a concept was taught (teach mode): no credit; its first cold recall is due tomorrow
 ken note SLUG "..." | --learner "..."   a dated tutor note on how you learn (never evidence)
 ken talk SLUG [CONCEPT] [--protocol]   one concept: what is known, how your reasoning went; --protocol for a graded dialogue
+ken regrade SLUG CONCEPT ok|partial|miss --why "..." [--by tutor|learner --on DATE --n N --piece P]
+                                         correct the grade of an answer already recorded (default: the last
+                                         graded answer on CONCEPT; --on/--n pick another). The answer's log row
+                                         stays as written; the correction is a row in regrades.jsonl and state
+                                         replays as if it had been graded so. Taught and predicted rows carry no
+                                         grade, and a dialogue is graded by its rubric: neither is regraded
 ken record SLUG CONCEPT RESULT --mode dialogue --rubric chain=2,predict=1,limits=2 --grader ID
            [--before B --confidence L --after A --after-confidence L --held H --broke K --next N
             --open Q ... --claude-wrong E]      (--open "CONCEPT :: Q" names the concept it is about)
@@ -692,7 +698,7 @@ topics/<slug>/   topic.json (title, goal, origin, outlets, deadline, complete, i
                  dialogues/ (transcripts; .graded/ keeps each as it was graded), foundations/ (notes),
                  placement.jsonl (where you start on the scale; no credit), recall.jsonl (pieces
                  recalled), marks.jsonl (how ideas feel to you; never evidence), assessments.jsonl (outside practice
-                 assessments per area, a second rater; never evidence), renames.jsonl (concept renames), moves.jsonl (concepts moved to another topic), promotions.jsonl (interest concepts
+                 assessments per area, a second rater; never evidence), renames.jsonl (concept renames), regrades.jsonl (corrections to a graded answer; the answer's row is never rewritten), moves.jsonl (concepts moved to another topic), promotions.jsonl (interest concepts
                  promoted to job skills), tutor.md (tutor notes on this topic; never evidence)
 asks.jsonl       your questions and their rungs (append-only, like a topic's log)
 branches.jsonl   every gap found mid-study, who raised it and what became of it (append-only)

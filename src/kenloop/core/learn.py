@@ -486,11 +486,74 @@ def load_bank(cfg, slug) -> dict:
 
 # --- the log and the credit rules ---------------------------------------------
 
-def read_log(cfg, slug) -> tuple:
+def read_log(cfg, slug, raw=False) -> tuple:
     """(rows, problems). An undecodable line or a row with no valid date is
-    reported and skipped; it is never replayed at today's date."""
+    reported and skipped; it is never replayed at today's date. Every reader sees an answer as
+    regraded (regrades.jsonl, ledger row 62) unless `raw`: the log row itself is never rewritten."""
     from . import ledger as LG
-    return LG.read(tdir(cfg, slug) / "log.jsonl", _check_row)
+    rows, problems = LG.read(tdir(cfg, slug) / "log.jsonl", _check_row)
+    if raw:
+        return rows, problems
+    fixes = regrades(cfg, slug)
+    if not fixes:
+        return rows, problems
+    rows, unmatched = apply_regrades(rows, fixes, renames(cfg, slug))
+    return rows, problems + [f"regrade of {f['concept']} on {f['on']} (answer {f['n']}) matches no graded answer"
+                             for f in unmatched]
+
+
+def graded(r) -> bool:
+    """An answer the tutor graded by hand: what a regrade can correct. A teaching row carries no
+    grade, a prediction is never credited, and a dialogue is graded by its rubric's rule."""
+    return r.get("mode", "practice") not in ("teach", "predict", "dialogue")
+
+
+def _check_regrade(r) -> None:
+    H.iso_date(r["date"])
+    H.iso_date(r["on"])
+    for k in ("concept", "why"):
+        if not isinstance(r.get(k), str) or not r[k].strip():
+            raise ValueError(f"a regrade row needs {k}")
+    if r.get("result") not in RESULTS or r.get("was") not in RESULTS:
+        raise ValueError(f"result/was {r.get('result')!r}/{r.get('was')!r}")
+    if isinstance(r.get("n"), bool) or not isinstance(r.get("n"), int) or r["n"] < 1:
+        raise ValueError(f"n {r.get('n')!r}")
+    if r.get("by") not in ("tutor", "learner"):
+        raise ValueError(f"by {r.get('by')!r}")
+    if r.get("piece") and r["result"] != "partial":
+        raise ValueError("piece is for a partial")
+
+
+def regrades(cfg, slug) -> list:
+    """The topic's corrections, in the order made. STRICT: read in part, an answer would count with
+    the grade that was found wrong."""
+    from . import ledger as LG
+    return LG.read(tdir(cfg, slug) / "regrades.jsonl", _check_regrade)[0]
+
+
+def apply_regrades(rows, fixes, names) -> tuple:
+    """(rows with each correction applied, fixes that matched no answer). A fix names its answer as the
+    n-th graded row on that concept that day, in log order; a later fix of the same answer wins."""
+    where = {}
+    for i, r in enumerate(rows):
+        if graded(r):
+            where.setdefault((r["date"], canonical(r["concept"], names)), []).append(i)
+    out, unmatched = list(rows), []
+    for f in fixes:
+        pos = where.get((f["on"], canonical(f["concept"], names)), [])
+        if not 1 <= f["n"] <= len(pos):
+            unmatched.append(f)
+            continue
+        i = pos[f["n"] - 1]
+        r = {k: v for k, v in out[i].items() if k != "piece"}
+        r.update(result=f["result"], correct=f["result"] == "ok",
+                 regraded={"date": f["date"], "was": rows[i].get("result"), "by": f["by"], "why": f["why"]})
+        if f["result"] != "ok":
+            r["guess"] = False
+        if f.get("piece"):
+            r["piece"] = f["piece"]
+        out[i] = r
+    return out, unmatched
 
 
 def _check_row(r) -> None:
@@ -1067,6 +1130,58 @@ def rederive(cfg, slug) -> list:
     if not probs:
         save_state(cfg, slug, state)
     return probs
+
+
+def regrade(cfg, slug, concept, result, why, by="tutor", on="", n=0, piece="") -> dict:
+    """Correct the grade of an answer already recorded (ledger row 62): the log row stays as written,
+    the correction is its own row in regrades.jsonl, and state is replayed from both. Default: the
+    last graded answer on the concept."""
+    if result not in RESULTS:
+        raise UsageError(f"result must be one of {', '.join(RESULTS)}")
+    if by not in ("tutor", "learner"):
+        raise UsageError("--by is tutor or learner")
+    why, piece = (why or "").strip(), (piece or "").strip()
+    if not why:
+        raise UsageError("a regrade says why the first grade was wrong: --why \"...\"")
+    if piece and result != "partial":
+        raise UsageError("--piece names what a partial answer lacked; a miss is re-taught whole, and ok lacks nothing")
+    state = load_state(cfg, slug)
+    cid = resolve_concept(state, concept)
+    rows, damaged = read_log(cfg, slug)
+    if damaged:
+        raise NotEvaluable(f"{slug}: {len(damaged)} log problem(s) (first: {damaged[0]}); nothing regraded")
+    names = renames(cfg, slug)
+    mine = [r for r in rows if graded(r) and canonical(r["concept"], names) == cid]
+    if not mine:
+        raise UsageError(f"{cid} has no graded answer to regrade (taught and predicted rows carry no grade; "
+                         "a dialogue is graded by its rubric)")
+    on = on or max(r["date"] for r in mine)
+    H.iso_date(on)
+    day = [r for r in mine if r["date"] == on]
+    if not day:
+        raise UsageError(f"{cid} has no graded answer on {on} (answers on: "
+                         f"{', '.join(sorted({r['date'] for r in mine})[-5:])})")
+    n = n or len(day)
+    if not 1 <= n <= len(day):
+        raise UsageError(f"{cid} has {len(day)} graded answer(s) on {on}: --n 1 to {len(day)}")
+    target = day[n - 1]
+    if target.get("result") == result and (target.get("piece") or "") == piece:
+        raise UsageError(f"that answer is already {result}" + (f" (piece: {piece})" if piece else ""))
+    fix = {"date": H.today().isoformat(), "concept": cid, "on": on, "n": n, "was": target.get("result"),
+           "result": result, "by": by, "why": why}
+    if piece:
+        fix["piece"] = piece
+    from . import ledger as LG
+    LG.append(tdir(cfg, slug) / "regrades.jsonl", fix, _check_regrade)
+    probs = rederive(cfg, slug)
+    if probs:
+        H.warn(f"warn: {len(probs)} log problem(s), state NOT replayed: `{H.PROG} rebuild {slug} --check`")
+    c = load_state(cfg, slug)["concepts"][cid]
+    told = (f"re-teach first ({c['reteach_piece']})" if c.get("reteach_piece")
+            else "re-teach first" if c.get("reteach") else f"next review {c.get('due') or 'not scheduled'}")
+    print(f"{cid}: the answer of {on} is now {result} (was {fix['was']}), the {by}'s correction; "
+          f"its log row stays as written → {badge(c)} (streak {c.get('streak', 0)}), {told}")
+    return fix
 
 
 def question_depth(cfg, slug, c: dict, mode: str) -> str:

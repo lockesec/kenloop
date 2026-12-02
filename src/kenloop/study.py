@@ -42,6 +42,11 @@ def _record(cfg, ns) -> int:
     return OK
 
 
+def _regrade(cfg, ns) -> int:
+    L.regrade(cfg, ns.slug, ns.concept, ns.result, ns.why, ns.by, ns.on, ns.n, ns.piece)
+    return OK
+
+
 def _dive(cfg, ns) -> int:
     return V.dive(cfg, ns.slug, ns.concept, ns.n)
 
@@ -131,6 +136,7 @@ HANDLERS = {
         "bank": _bank,
         "quiz": _quiz,
         "record": _record,
+        "regrade": _regrade,
         "dive": _dive,
         "foundations": _foundations,
         "mastery": _mastery,
@@ -210,6 +216,16 @@ def commands(groups) -> None:
     g.add_argument("--next", default="", dest="next_step", help="what to learn to get past it")
     g.add_argument("--open", action="append", default=[], help="a question left open (repeatable)")
     g.add_argument("--claude-wrong", default="", help="an error of the tutor's that you caught")
+    a = ls.add_parser("regrade", help="correct the grade of an answer already recorded (the row stays; "
+                                      "the correction is its own row)")
+    a.add_argument("slug")
+    a.add_argument("concept")
+    a.add_argument("result", choices=["ok", "partial", "miss"])
+    a.add_argument("--why", default="", help="why the first grade was wrong (required)")
+    a.add_argument("--by", default="tutor", choices=("tutor", "learner"), help="who saw it (default: tutor)")
+    a.add_argument("--on", default="", help="the answer's date (default: the last day with a graded answer)")
+    a.add_argument("--n", type=int, default=0, help="the n-th graded answer that day (default: the last)")
+    a.add_argument("--piece", default="", help="with partial: the piece the answer lacked")
     a = ls.add_parser("talk", help="what is known about one concept and how your reasoning went; --protocol prints "
                                    "the graded-dialogue method")
     a.add_argument("slug")

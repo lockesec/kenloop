@@ -6,6 +6,11 @@
 "re-teach first" in the stored state, so state written by an older ken reads as drift (exit 3) until it
 is rebuilt from the log.
 
+- **`ken regrade`: a wrong grade can be corrected.** A tutor who graded an answer wrong (a partial
+  for leaving out what the question never asked for) had no way back: the grade stayed in the record
+  and kept the concept "re-teach first". `ken regrade SLUG CONCEPT RESULT --why "..." [--by learner]`
+  writes the correction to a new ledger, `regrades.jsonl`; the answer's own log row is never rewritten,
+  and every reader of the log sees the answer as regraded.
 - **`ken notes`: every note in one place.** Printouts, foundations, reading notes and dialogues, listed
   per topic newest first; `--html` renders them all to `<home>/notes/index.html`, and `ken close` rebuilds
   that page after every lesson.
