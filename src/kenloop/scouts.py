@@ -37,7 +37,8 @@ def _check_scout(r) -> None:
 
 def read_scouts(cfg) -> tuple:
     """(scouts, problems): every scouted offer, decided or not."""
-    return LG.read(scouts_path(cfg), _check_scout)
+    rows, problems = LG.read(scouts_path(cfg), _check_scout)
+    return L.located(cfg, rows), problems     # under where each concept lives now (renames, moves)
 
 
 def scout(cfg, topic, concept, line, kind, why, url="") -> dict:

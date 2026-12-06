@@ -388,7 +388,11 @@ def test_an_exam_date_pulls_reviews_in_front_of_it(k):
     assert ken(h, "cert", "exam-date", "t", "--set", day(k), d=0)[0] == 0
     rc, out = rec(h, "alpha", "ok", d=0)
     assert rc == 0, out
-    assert next_date(out) <= BASE + dt.timedelta(days=k)
+    if next_date(out) > BASE + dt.timedelta(days=k):      # left alone only while recall holds to the exam
+        import json
+        from kenloop.core import fsrs
+        c = json.loads((h / "topics" / "t" / "concepts.json").read_text())["concepts"]["d:alpha"]
+        assert fsrs.retrievability(c["stability"], k) >= fsrs.DESIRED_RETENTION, (k, c)
 
 
 @fast(20)
@@ -448,9 +452,9 @@ def test_a_stored_state_that_disagrees_with_the_log_is_drift(damage):
     h = fresh()
     build(h, [("alpha", "ok"), ("bravo", "ok")])
     damage(h)
-    assert ken(h, "rebuild", "t", "--check")[0] == 3
-    assert ken(h, "rebuild", "t")[0] == 0
-    assert ken(h, "rebuild", "t", "--check")[0] == 0
+    assert ken(h, "rebuild", "t", "--check", d=2)[0] == 3
+    assert ken(h, "rebuild", "t", d=2)[0] == 0
+    assert ken(h, "rebuild", "t", "--check", d=2)[0] == 0
 
 
 @pytest.mark.parametrize("view", [("mastery", "t"), ("due", "t"), ("board",)])

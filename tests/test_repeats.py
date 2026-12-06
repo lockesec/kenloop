@@ -150,7 +150,7 @@ def test_a_correct_answer_after_a_prediction_is_scheduled_for_tomorrow_not_left_
 
 
 def test_a_correct_repeat_after_teaching_is_scheduled_for_tomorrow(cfg, t):
-    L.record(cfg, "t", "d:c0", "ok", mode="teach", quiet=True)
+    L.taught(cfg, "t", "d:c0", quiet=True)          # teaching goes through `taught` (record --mode teach is refused)
     L.record(cfg, "t", "d:c0", "ok", quiet=True)
     assert c0(cfg)["due"] == "2030-03-21"
 

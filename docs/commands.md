@@ -39,19 +39,22 @@ ken record SLUG CONCEPT ok|partial|miss [--confidence L --qtype T --etype E --hi
 ken due [SLUG | --lane career|interest]   reviews due today, including the first cold recall of a concept taught before today
 ken settings SLUG [--intent understand|pass] [--depth exam|mechanism|first-principles] [--clear K] [--keep-studying on|off] [--migrate [--check]]
                                   how you study a topic; a `## Path` rung or one syllabus line overrides it
-                                  (:: intent: / :: depth:); a line's :: same:KEY links the same idea in another topic: one idea,
-                                  one held set (an answer after it was seen under either topic that day is a repeat)
+                                  (:: intent: / :: depth:); a line's :: same:KEY marks the same idea in another topic:
+                                  one held set (an answer after it was seen under either topic that day is a repeat);
+                                  height reads only confirmed links (`ken lens`), never a same: key alone
 ken place SLUG --start N | --clear-start   start on rung N by choice: no placement probes
 ken dive SLUG [CONCEPT]           go over it together, answers open (a check after is --mode learn: no credit)
 ken foundations SLUG [CONCEPT [--scaffold]]   a from-the-ground-up note per concept
 ken mastery SLUG | misconceptions SLUG | calibration SLUG
-ken rebuild SLUG [--check] [--skip-damaged] | validate [SLUG] | brief SLUG
+ken rebuild SLUG [--check] [--skip-damaged] [--accept-shorter] | validate [SLUG] | brief SLUG
 ken recall SLUG CONCEPT [--listed "a; b"] name a concept's pieces from memory, scored against the map
                                           (no credit); missed pieces show on the map and come first in next
 ken map [SLUG]                            concepts as wholes and their pieces, by rung: climbed, ready, or
                                           waiting (and on what); then the frontier, what is ready to study
 ken rename SLUG OLD NEW                   after renaming a concept's syllabus line: its history, links,
                                           bank section and note follow the new id (the log is not rewritten)
+ken move SLUG CONCEPT TO [--domain D]     a concept and its history to another topic: rows copied there with
+                                          moved_from, a moves.jsonl row here; neither log is rewritten
 ken validate [SLUG]                       the syllabus, bank, links and log: exit 1 on failures, 2 if a log
                                           row is damaged
 
@@ -61,21 +64,58 @@ ken close SLUG [--three T]... [--fuzzy F] [--perceived 1-5|WORDS] [--idea C]... 
 ken profile [--scaffold|--folded]  the curated learner profile (profile.md): who, goals, background by field, how to
                                   teach you; `session` prints it, then only the learner notes written since. --folded
                                   marks every note so far as taken in (Updated today, Folded: the count)
-ken print SLUG [--pdf] | --scaffold sheet|session
+ken print SLUG [--pdf] [--all] | --scaffold sheet|session [--subject S]
                                   the topic's reference sheet and session printouts (print/*.md, written by the
-                                  tutor) rendered to self-contained .html, and .pdf with Chrome or Chromium on PATH
+                                  tutor) rendered to self-contained .html, and .pdf with Chrome or Chromium on PATH;
+                                  a page whose HTML is unchanged (and whose PDF exists) is left alone, --all renders all
+                                  --scaffold session prefills ideas, modes, the close and the next opener from today's
+                                  record; run again after `ken close` to fill what is still blank. --subject S is a
+                                  second sitting the same day (session-<date>-S.md), filled from its own close
 ken gap SLUG CONCEPT|- TEXT [--kind step|notation|example|order|unverified|misread|process|other] [--by tutor|learner]
                                   a miss the teaching caused, counted against the tutor (tutor_gaps.jsonl); `-` when it
                                   is about the session, --by learner when they noticed it (their words);
                                   `ken gaps [SLUG]` lists them by concept beside how many concepts were taught
 ken gaps SLUG --review            the tutor's review at the close: what to re-read the session for, the gaps logged
                                   today, and the question to ask the learner; `session` shows the last three
+ken link A B --why "..." [--rel contains|related|before] [--by tutor] | --retract
+                                  how a concept in one topic relates to one in another (A, B: topic/concept).
+                                  contains: the end with the higher `level` holds the other as its slice (the
+                                  levels decide the direction; unset or equal levels refuse it). related: peers.
+                                  before: you need the first to get to the second. A tutor row is a proposal
+ken links [TOPIC] [--pending] | --confirm A B | --from-same [--apply]
+                                  every link, confirmed and proposed; --from-same proposes links from `:: same:` keys
+ken lens SLUG                     each line of a topic through its CONFIRMED contains links: held here; covered
+                                  from a topic that holds it (its recall at this depth or deeper; shown only, the
+                                  line is still asked here); or a lower slice's part held (a partial cover: the
+                                  rest UNMEASURED). Height reads holders the same way, down the ladder only.
+                                  Every piece of evidence shows its last review and predicted recall now (the
+                                  scheduler's forgetting curve): fresh >= 90%, fading 70-90%, faded < 70% (re-check
+                                  it first); missed = the last answer was wrong (re-teach it first, whatever the
+                                  curve says). A topic whose record is damaged or drifted lends nothing (exit 2).
+                                  Confirmed related/before links are listed beside the line (shown only). A key
+                                  under the list says what each word means. A prediction with default parameters,
+                                  not a measurement. `mastery` and `board` show the same recall (board: faded N)
+ken settings SLUG --level beginner|intermediate|advanced|landscape --knowledge concept|practical|mixed
+                                  where a topic sits on its field's ladder (a cert: its public tier; your own
+                                  topic: landscape) and what kind of knowing it is; a line overrides with `:: level:`
+ken propose SLUG START --why "..." | --verdict agree|corrected [--chose X] [--said "..."]
+                                  where the tutor proposes to start (a rung or a concept) and why; the verdict closes
+                                  it. `ken proposals [SLUG]` lists them and how often the learner agreed; `session`
+                                  shows the record before the tutor proposes again (proposals.jsonl; never evidence)
 ken session SLUG [--brief]        start a study session: settings, scale, the ideas in play with their pyramid height
                                   and the foundations under them, one mode line for the tutor, notes, open questions,
                                   scouts, next here; names rungs with no concepts; --brief leaves the profile text out
-ken taught SLUG CONCEPT [--note]  record that a concept was taught (teach mode): no credit; its first cold recall is due tomorrow
+ken taught SLUG CONCEPT [--note] [--overview]  record that a concept was taught (teach mode): no credit; its first cold recall is due tomorrow.
+                                  --overview marks the wide pass (the whole idea, its pieces named); `trail` and `session`
+                                  name a piece gone into before its whole had one (wide, then deep)
 ken note SLUG "..." | --learner "..."   a dated tutor note on how you learn (never evidence)
 ken talk SLUG [CONCEPT] [--protocol]   one concept: what is known, how your reasoning went; --protocol for a graded dialogue
+ken regrade SLUG CONCEPT ok|partial|miss --why "..." [--by tutor|learner --on DATE --n N --piece P]
+                                         correct the grade of an answer already recorded (default: the last
+                                         graded answer on CONCEPT; --on/--n pick another). The answer's log row
+                                         stays as written; the correction is a row in regrades.jsonl and state
+                                         replays as if it had been graded so. Taught and predicted rows carry no
+                                         grade, and a dialogue is graded by its rubric: neither is regraded
 ken record SLUG CONCEPT RESULT --mode dialogue --rubric chain=2,predict=1,limits=2 --grader ID
            [--before B --confidence L --after A --after-confidence L --held H --broke K --next N
             --open Q ... --claude-wrong E]      (--open "CONCEPT :: Q" names the concept it is about)
@@ -94,11 +134,14 @@ ken branch [SLUG]                 the tool's offers from the record, and how wel
 # the job search (jobs)
 ken jobs discover --board B --company ORG | --all [--keyword K] [--intake] [--exclude-senior] [--reconcile]
 ken jobs intake --company C --role R [--jd FILE|-] [--force]
-ken jobs score SLUG [--fit 1-5 | --fit suggested]   no --fit: the suggested fit and its working
+ken jobs score SLUG [--fit 1-5 | --fit suggested] [--years] [--gaps "a, b"]   no --fit: the suggested fit and its working;
+                                         with [next] drop = true, a fit under the bar needs --years and/or --gaps, sets the
+                                         role passed and records why; `jobs upskill` lists the reasons
 ken jobs check SLUG [--resume P]          coverage.json (P: current directory first, then HOME); exit 1 if the resume has a
                                          disguised skill (a posting only warns), 2 if it cannot judge
 ken jobs tailor SLUG                      review.md: what to state, what not to claim
 ken jobs status SLUG STATE [--stage S --reason R --probed a,b]   also files the role's PDF folder (below)
+ken jobs research | prep | email SLUG [--force]   research.md, prep.md, email.md in the role's folder (below)
 ken jobs build SLUG [--resume P --cover P --outdir D]   LaTeX to PDF, checked: 1 page, nothing clipped; exit 1 on findings
 ken jobs rank | board | show SLUG | reconcile
 ken jobs upskill                          upskill.json: weighted demand by bucket
@@ -112,13 +155,16 @@ ken jobs check-claims RESUME [--acronyms]   lexicon-pack terms only; --acronyms 
                                          exit 0 clean, 1 violations, 2 not evaluable
 ken jobs graduate SLUG [--emit]           a career topic's proved skills; --emit prints lines to paste under ## Held
 ken jobs promote SLUG CONCEPT --why "..." [--revoke]   put one interest concept forward as a job skill: recorded
-                                         (promotions.jsonl), needs a keyword-pack term, still passes the four gates
+                                         (promotions.jsonl), needs a keyword-pack term, still passes the graduation gates
 ken jobs gaps                             demand buckets, and which are planned
 
 # exams (cert)
 ken cert exam SLUG [--n N]                a practice exam: questions drawn across domains by size
 ken cert exam-date SLUG [--set YYYY-MM-DD | --clear]   reviews land before it; adds or removes the cert outlet
 ken cert passed SLUG [--on YYYY-MM-DD] [--emit|--clear] record a passed exam (topic complete, off next/due); prints its ## Held line
+ken cert assessment SLUG [--source S --area DOMAIN[,DOMAIN]=PCT ... [--overall PCT] [--on YYYY-MM-DD]]
+                                                    record (or, bare, show) a vendor practice assessment per area,
+                                                    beside what the record says: agree, DISAGREE, or UNMEASURED; never credit
 ```
 
 
@@ -217,14 +263,15 @@ evaluable* when `upskill.json` does not exist yet; run `jobs upskill`.
 | `empty` | no topics and no roles | `plan` a topic; with `[sources]` targets, take roles in (exit 2) |
 | `integrity` | a topic's state disagrees with its log, or fails validation | `rebuild` / `validate` |
 | `deadline` | a role at or above your fit bar closes within `deadline_days` | `jobs tailor`, or `jobs status … applied` |
-| `reviews` | reviews are due in any topic: an exam within 14 days first, then job demand, then the most due | `due` |
+| `reviews` | reviews are due in any topic: an exam within 14 days first, then job demand, then the most due; due concepts missed last time are named, to be taught again before they are asked cold | `due` |
+| `recheck` | a passed topic (off the schedule) has concepts whose predicted recall has faded under 70%: the one with most | `due` that topic |
 | `continue` | off unless `[next] continue_last = true`: no focus or filter is set and you have studied before | `session` the topic you studied last |
 | `onramp` | a fresh topic has a scale (`## Path`) and no placement; else the rung you are climbing has a concept with no foundations note, or not yet gone over | `place`, then `foundations --scaffold`, then `dive` |
 | `question` | a dialogue left a question open that no later dialogue on that concept followed up; else a question with no rungs | `talk`, or `ask` |
 | `graduation` | a concept in a career topic passed every graduation gate and is not yet under `## Held` | `jobs graduate --emit` |
 | `role` | a live role at or above the bar is waiting | `jobs tailor` the best |
 | `fresh` | a topic has banked questions for concepts never studied | `quiz --weak --interactive` |
-| `study` | the study graph (`ken map`) has a concept ready and not yet climbed: a rung of a question you asked first, then a piece of a concept, then by rung; branch offers waiting are counted | `quiz --concept C --interactive`, or `talk` when it has no banked question |
+| `study` | the study graph (`ken map`) has a concept ready and not yet climbed: a rung of a question you asked first, then a piece of a concept, then by rung; branch offers waiting are counted | `dive` when it was never taught; else `quiz --concept C --interactive`, or `talk` when it has no banked question |
 | `seed` | the top unplanned demand bucket reaches `min_bucket_demand` | `plan --from-gap` |
 | `score` | roles are waiting to be scored | `jobs score` the oldest |
 | `fallback` | nothing is ripe | `ask "…"`; with `[sources]` targets, `jobs discover --all --intake --keyword WORD` |
@@ -349,7 +396,14 @@ Held means held by facts.md (under any alias), not stated on the resume: a resum
 tailored, what you hold cannot. Without a required/preferred split it uses every term.
 Nothing is written until you accept it with `--fit suggested` (recorded as
 `fit_source: suggested`) or give your own `--fit N` (`fit_source: you`). It needs a fresh
-`jobs check`.
+`jobs check`; coverage measured against another resume than the one the role names is stale.
+
+The shares count requirements, not words. Alternatives a requirement line offers in one list
+("GCP and/or AWS", "Claude Code, Cursor, or Codex") are one requirement, met when any of them is
+held; the working names each such list. A requirement line that names no known term cannot be
+scored: the working says how many there were ("2 of 9 requirement line(s) name no known term and
+are NOT scored"), and `jobs check` lists them to read. The company's own name, including a board
+slug with its generic tail cut ("guidepointsecurity" as "GuidePoint"), is never a skill.
 
 ### Writing the application: `jobs brief`
 
@@ -370,6 +424,24 @@ is deterministic and holds:
   requirement lines no known skill was found in, to read yourself.
 
 It needs a fresh `jobs check` (NOT EVALUABLE otherwise, as `tailor`).
+
+### Research, interview prep and the email: `jobs research`, `jobs prep`, `jobs email`
+
+Each writes one Markdown file in the role's folder, put together like `jobs brief` from the posting,
+facts.md and a fresh `jobs check` (NOT EVALUABLE otherwise); what only you or a read of the company's
+site can supply is marked `[FILL]`. None rewrites a file that exists (exit 1) unless you pass `--force`.
+
+- `jobs research SLUG` -> `research.md`: the posting's fields, the company in its own words (its template
+  when there is one), your other roles at the company, the benefits it states, and your angle: each
+  responsibility that names a skill you hold. Then `[FILL]` sections for size, news, who interviews and tone.
+- `jobs prep SLUG` -> `prep.md`: what the job does; each required and preferred term with the facts.md
+  line to say, or NOT HELD (bridge, never claim); the experience asked; lines no known skill was found in;
+  the stories from your story bank that name the posting's terms, best first; and research.md, with the
+  sections still `[FILL]` named. When the posting's sections were not recognised, every term is listed
+  untyped rather than none. The story bank is `[profile] stories`: a Markdown file, one `### Title` per story.
+- `jobs email SLUG` -> `email.md`: a draft application email and a short note, signed from `[profile]`
+  `name` (NOT EVALUABLE without it), `email`, `phone` and `location`, with the built PDFs to attach and the
+  posting's asks you hold, each with its facts.md line. kenloop never sends anything.
 
 ### Building the PDFs: `jobs build`
 
@@ -487,7 +559,7 @@ families = [   # the title picks the family; first match wins
 ]
 near = ["austin", "texas"]   # a non-remote posting fits when its location holds one of these
 exclude = ["product manager", "sales"]   # titles that are never this search
-search = ["security"]        # Workday is searched server side, once per word
+search = ["security"]        # Workday and iCIMS are searched server side, once per word
 fresh_days = 14
 place_order = ["austin", "remote", "texas"]   # optional: which places you would rather; ranks the top picks
 ```
@@ -518,6 +590,12 @@ when its URL is the role's `source_url`, or its id is the role's `job_id` at the
 | applied, interviewing, offer, rejected, passed, closed | leaves the tables; one line under **Already tracked** ("already applied 03-18") |
 | found, scored, tailoring, on-hold | stays in its table, marked "(tracked: scored)"; never a Start-here pick |
 
+A posting that is NOT a tracked role but has the same company and title as one (a repost, or a second
+opening under a new id) keeps its row and says so: "(same title as tracked `slug`, already applied
+11-10: a different posting)". A pay range the posting states as mistyped (its top more than 8x its
+bottom, or above $2,000,000 a year) is shown "as posted; looks mistyped" and reads as unknown against
+`pay_min`.
+
 **Follow-ups** lists every role in status `applied` by days since the applied date: from day 7,
 check the portal and that the posting is still up; from day 14, send a short note if you have a
 recruiter contact; from day 30, the command that closes it as `no_response`. These are
@@ -528,11 +606,17 @@ read is counted at the top, since a posting may then be one you already track.
 It writes `digests/<date>.md` and `digests/seen.json` (the day each posting was first listed:
 what "new" means); `--dry-run` prints and writes nothing. A board that did not answer is named
 at the top and the exit code is 2: an unreachable board is never "no new jobs". A Workday
-listing is searched and paged by relevance, so it can be partial; the digest says so, and
+or iCIMS listing is searched and paged, so it can be partial; the digest says so, and
 `jobs reconcile` never marks a role gone from a partial listing.
 
 Workday targets need the career site beside the org:
 `{board = "workday", org = "acme", host = "acme.wd1.myworkdayjobs.com", site = "External"}`.
+A Workday search is read to the end of its listing, up to 2,000 postings.
+
+iCIMS targets need the career site's host: `{board = "icims", org = "acme", host = "careers-acme.icims.com"}`.
+iCIMS has no public posting API, so its own search page is read (HTML, one paced request per page of
+20) to its "Page X of Y", up to 50 pages; a posting's date, location and text come from the schema.org
+JobPosting its page embeds, read only for titles in your families.
 
 ### Lexicon packs
 
@@ -560,7 +644,7 @@ which maps a term to a *related* one you hold (OpenAPI via REST) and still asks 
 to state the term itself. An alias whose term no loaded pack has is skipped with a
 warning; a word that is both a term and an alias reads as the term.
 
-The shipped `security` pack (202 terms, 56 aliases) names products and
+The shipped `security` pack (208 terms, 67 aliases) names products and
 certifications as postings do (Splunk, Microsoft Sentinel, CrowdStrike, KQL, Sigma
 rules, Security+, CySA+), beside functions and frameworks. Most words that are also
 ordinary English appear only in an unambiguous form (`elastic security`, `windows
@@ -579,7 +663,8 @@ common cases:
 | Command | Exits 2 when |
 |---|---|
 | every command | missing home (no `config.toml` and no directory; run `init`) |
-| `doctor` | nothing to check (no role with a posting and no topic), `facts.md` missing, empty or without `## Held`, a damaged role file or topic log, a role with a posting and no resume, a posting or resume that is not UTF-8 text, a resume that states no lexicon term |
+| any reader of a ledger | a row dated after today (the clock was wrong when it was written, or the row was written by hand): it is damage, named with its line, and never read as evidence; fix the date or the clock. `KENLOOP_TODAY` that is not YYYY-MM-DD is a usage error (64) everywhere, and a home that is a file is too |
+| `doctor` | a read-only home (nothing could be recorded); nothing to check (no role with a posting and no topic), `facts.md` missing, empty or without `## Held`, a damaged role file or topic log, a role with a posting and no resume, a posting or resume that is not UTF-8 text, a resume that states no lexicon term |
 | `next` | no topics and no roles (`empty`); an unreadable facts sheet (`graduation`) or `asks.jsonl` (`question`) is printed as not evaluable and exits 2 |
 | `jobs check`, `jobs check-claims` | `facts.md` missing, empty or without `## Held`; the resume missing, not UTF-8 text or not a regular file (`check-claims /etc`); a per-role or `[profile]` resume pointer to a file that is not there; no terms in the posting (`check`) or in the resume (both: `check` writes no `coverage.json` for a resume that states no lexicon term or acronym) |
 | `jobs tailor` | the role has no coverage report (without `coverage.json`), or the report is stale (the posting, resume, facts, config or a lexicon changed since): run `jobs check` first |
@@ -603,13 +688,17 @@ common cases:
 | `record` | a damaged log row: nothing is recorded, since a row added now would be replayed against a record that cannot be read in full |
 | `jobs discover` | no `[sources]` targets with `--all`; a board is unreachable or returned no postings at all; a damaged role file or a role directory without `meta.json` (named; the rest is still done); a posting that could not be taken in (named) |
 | `jobs reconcile` | no `[sources]` targets; a board is unreachable or returned no postings at all; a damaged role file or a role directory without `meta.json` (named, not checked; the rest is still checked) |
-| `jobs rank`, `jobs board` | a damaged role file or a role directory without `meta.json` (on an empty home `jobs board` prints `0 role(s)` and `jobs rank` prints `(0)` for each section; both exit 0: they are listings) |
+| `jobs rank`, `jobs board` | a damaged role file or a role directory without `meta.json`, or no roles tracked at all (an empty job search is not a clean one; `jobs board --status` with roles but none in that status still lists `0 role(s)`, exit 0) |
 | `jobs intake --jd FILE` (or `-`), `quiz --interactive` | the posting or the typed input is not UTF-8 (named with the byte and offset); the posting is empty ("empty posting", nothing taken in) |
 
 The views (`due`, `quiz`, `mastery`, `board`, `beliefs`, `calibration`, ...) print from the derived
 `concepts.json`, so each ends with an integrity check against the log: after its normal output
 it exits 2 on a damaged log row, and 3 when what it showed has drifted from the log (the
 concepts are named; `rebuild SLUG` replays the log and clears it).
+
+Rows are only ever appended to a log, so `concepts.json` keeps the most readable rows its log has
+held. When the log holds fewer, rows were removed by hand, and `doctor` reports drift until
+`rebuild SLUG --accept-shorter` records the log as it is now. To correct an answer, use `regrade`.
 
 A file that is not UTF-8 (a posting, syllabus, question bank, resume) is named with its path and
 the offending byte. A log row that is not UTF-8 is a damaged row, counted and named by line.
@@ -644,12 +733,15 @@ topics/<slug>/   topic.json (title, goal, origin, outlets, deadline, complete, i
                  whether it was asked because it was due), concepts.json (derived),
                  dialogues/ (transcripts; .graded/ keeps each as it was graded), foundations/ (notes),
                  placement.jsonl (where you start on the scale; no credit), recall.jsonl (pieces
-                 recalled), marks.jsonl (how ideas feel to you; never evidence), renames.jsonl (concept renames), promotions.jsonl (interest concepts
+                 recalled), marks.jsonl (how ideas feel to you; never evidence), assessments.jsonl (outside practice
+                 assessments per area, a second rater; never evidence), renames.jsonl (concept renames), regrades.jsonl (corrections to a graded answer; the answer's row is never rewritten), moves.jsonl (concepts moved to another topic), promotions.jsonl (interest concepts
                  promoted to job skills), tutor.md (tutor notes on this topic; never evidence)
 asks.jsonl       your questions and their rungs (append-only, like a topic's log)
 branches.jsonl   every gap found mid-study, who raised it and what became of it (append-only)
 scouts.jsonl     scouted (predicted) branches, decided through branches.jsonl (append-only)
 tutor_gaps.jsonl misses the teaching caused, counted against the tutor, never the learner (never evidence)
+links.jsonl      how concepts in different topics relate: contains / related / before; tutor rows are proposals until confirmed
+proposals.jsonl  where the tutor proposed to start, its evidence and the learner's verdict (never evidence)
 sessions.jsonl   the session journal: each closed session's three things, fuzzy one, felt (1-5 or words) and counts (never evidence)
 focus.jsonl      where `next` points: every pivot, its day and why; the last row wins (append-only)
 trail.jsonl      the path from what started a study thread: each step down and back (append-only; two
@@ -751,14 +843,29 @@ old id, replay reads the history under the new one, and the links in `syllabus.m
 `## <id>` heading and the foundations note follow. It refuses when the new id already has a
 history of its own: two histories are not merged.
 
+**Moving a concept to another topic.** When a concept belongs elsewhere (a cert topic's depth
+on-ramps given a topic of their own), `ken move SLUG CONCEPT TO [--domain D]` copies its log rows
+onto the end of TO's log under the new id, each carrying `moved_from`, and appends a `moves.jsonl`
+row here, so replay here skips them and readers across topics (branches, the trail, questions)
+follow it. Neither log is rewritten. The line goes over without its `scope:` and `rung:` (both
+relative to this topic) and without links to concepts left behind; links here that named it are
+dropped and listed. Its bank section and foundations note move; transcripts are copied, so this
+topic's old rows still point at their evidence. Create TO first (`ken plan TO`).
+
 The tutor skill that runs this with you, offering branches as it goes, is
 [skills/ken-tutor](../skills/ken-tutor/SKILL.md).
 
 **Who raises a branch, and how well the offers are picked.** A gap can be raised three ways: by
 you, by your assistant in a dialogue, or by the tool from the record. `ken branch SLUG` lists the
 tool's offers: a dialogue's `--broke` or `--next` that names nothing on the syllabus, a dialogue
-taught at hint depth 3 or more, an open question with no concept to land on, and a placement
-miss. Each offer has a key; decide it with `--by tool --source KEY`, and it is not offered again.
+taught at hint depth 3 or more, an open question with no concept to land on, a partial whose
+`--piece` names nothing on the syllabus, the same `--etype` open twice or more on one concept, and a
+placement miss. A single cold miss is not an offer: it is re-taught first. Each offer has a key;
+decide it with `--by tool --source KEY`, and it is not offered again. A second dialogue (or piece)
+on the same concept the same day gets its own key (`...#2`), so deciding one leaves the other open;
+an error-type offer (`etype:CONCEPT:TYPE`) is one per concept and type, ever. If the topic's log or
+placement record has a line that cannot be read, `ken branch SLUG` says NOT EVALUABLE and exits 2
+instead of reporting no offers, and `next` counts the offers as "at least N".
 
 Every decision, including a note and a declined offer, is one row of `branches.jsonl` in the
 home, and `--by` is required, because the ratios are read from it. `ken branch` prints them with

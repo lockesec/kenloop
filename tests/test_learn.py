@@ -68,11 +68,12 @@ def test_by_conf_uses_raw_correctness_and_by_type_unaided(cfg, topic):
 def test_log_is_written_before_state(cfg, topic, home, monkeypatch):
     def boom(*a, **k):
         raise OSError("disk full")
+    save = L.save_state
     monkeypatch.setattr(L, "save_state", boom)
     with pytest.raises(OSError):
         rec(cfg, "d:c0")
     assert len(rows(home, "t")) == 1            # the log is ahead; rebuild recovers
-    monkeypatch.undo()
+    monkeypatch.setattr(L, "save_state", save)  # not undo(): that would drop the fixture's clock too
     assert L.rebuild(cfg, "t", check=True) == 3
     assert L.rebuild(cfg, "t") == 0 and L.rebuild(cfg, "t", check=True) == 0
 
@@ -197,12 +198,12 @@ def test_validate_finds_orphans_and_ungrounded_questions(cfg, topic, home):
 
 def test_exam_date_clamps_and_rebuild_stays_clean(cfg, topic):
     rec(cfg, "d:c0")
-    assert certs.set_exam_date(cfg, "t", "2030-03-25") == 0
+    assert certs.set_exam_date(cfg, "t", "2030-04-04") == 0
     import os
     os.environ["KENLOOP_TODAY"] = "2030-03-21"
     rec(cfg, "d:c0")
     c = con(cfg, "d:c0")
-    assert c["due"] < "2030-03-25" and c.get("exam_clamp")
+    assert c["due"] < "2030-04-04" and c.get("exam_clamp")       # recall would fall below 90% by then
     assert L.drift(cfg, "t") == []
     with pytest.raises(UsageError):
         certs.set_exam_date(cfg, "t", "2030-03-01")          # not in the future
@@ -235,12 +236,13 @@ def test_interactive_skips_a_concept_with_no_question(cfg, topic, home):
     assert "no banked question" in out.getvalue() and rows(home, "t") == []
 
 
-def test_calibration_ignores_assisted_rows(cfg, topic, capsys):
+def test_calibration_ignores_assisted_rows(cfg, topic, capsys, monkeypatch):
     for _ in range(5):
         rec(cfg, "d:c0", confidence="low", lookup=True)
     assert L.calibration(cfg, "t") == 2                  # nothing unaided to judge
     assert "UNDERCONFIDENT" not in capsys.readouterr().out
-    for _ in range(5):
+    for d in range(5):                                   # five first looks: the verdict needs five answers
+        monkeypatch.setenv("KENLOOP_TODAY", f"2030-04-0{d + 1}")
         rec(cfg, "d:c1", confidence="low")
     L.calibration(cfg, "t")
     assert "UNDERCONFIDENT" in capsys.readouterr().out   # negative control: genuine case fires

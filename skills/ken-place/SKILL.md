@@ -25,8 +25,10 @@ the rest of the map still grows from use (`ken-branch`).
 Before asking, propose: say where you would start and the evidence for it, and let them agree or
 correct you. In the same message, offer the other way in plain words: "or start at the bottom, with
 no questions". Ask no placement question until they have picked; one asked early is wasted when
-they choose the bottom. Keep the verdict with `ken note --learner "..."`; it tells later sessions how well the
-tutor reads this learner.
+they choose the bottom. Record the proposal with its evidence (`ken propose <topic> <rung|concept> --why
+"..."`) and their answer (`ken propose <topic> --verdict agree --said "..."`, or
+`--verdict corrected --chose X --said "..."` when they picked another start);
+`ken session` shows that record, so read it before proposing again.
 
 - **They choose** ("start at the bottom", "from the ground up"): record it and stop placing.
   `ken place <topic> --start 0`. No probes: someone who chose the bottom wants to learn, not to be
@@ -34,7 +36,7 @@ tutor reads this learner.
 - **They want to find out:** `ken place <topic>`. Ask which rung they think they stand on; ask
   there first. One open question per rung, a why or a what-if, never multiple choice. "I don't
   know" is an answer. Record each answer verbatim:
-  `ken place <topic> --rung N --result pass|partial|miss --probe "..." --answer "..."`.
+  `ken place <topic> --rung <N> --result pass|partial|miss --probe "..." --answer "..."`.
   `place` names the next rung to ask (the one that halves where they could start).
   After a miss, explain briefly: a failed question still helps the learning that follows.
 

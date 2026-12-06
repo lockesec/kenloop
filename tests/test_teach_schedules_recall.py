@@ -75,3 +75,23 @@ def test_untaught_and_unattempted_concepts_are_not_due(cfg, t):
 def test_taught_says_when_the_recall_comes(cfg, t, capsys):
     L.taught(cfg, "t", "d:c0")
     assert "cold recall due 2030-03-21" in capsys.readouterr().out
+
+
+def test_reteaching_a_concept_already_due_moves_its_cold_recall_to_tomorrow(cfg, t, monkeypatch):
+    """Due 11-28, re-taught 11-30, and taught still said
+    'cold recall due 2026-11-28'. A recall the same day as the teaching is a repeat, so the cold
+    recall is the day after the teaching. Both readers (taught, the printout) follow the state."""
+    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-10")
+    L.taught(cfg, "t", "d:c0", quiet=True)                               # due 03-11, never recalled
+    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-20")
+    assert due_ids(cfg) == ["d:c0"]
+    L.taught(cfg, "t", "d:c0")
+    assert c0(cfg)["due"] == "2030-03-21" and "d:c0" not in due_ids(cfg)
+    assert run(t, "rebuild", "t", "--check")[0] == 0                   # replay applies the same rule
+
+
+def test_reteaching_on_the_due_day_itself_also_moves_it(cfg, t, monkeypatch, capsys):
+    L.taught(cfg, "t", "d:c0", quiet=True)                               # due 03-21
+    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-21")
+    L.taught(cfg, "t", "d:c0")
+    assert "cold recall due 2030-03-22" in capsys.readouterr().out

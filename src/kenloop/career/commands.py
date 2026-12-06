@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from ..core import home as H
 from ..core.errors import OK, NotEvaluable, UsageError
 from . import graduate as G
 from . import jobs as J
@@ -23,7 +24,7 @@ def _read_jd(arg):
     if arg is None:
         return None
     try:
-        data = sys.stdin.buffer.read() if arg == "-" else open(arg, "rb").read()
+        data = sys.stdin.buffer.read() if arg == "-" else H.Path(arg).expanduser().read_bytes()
     except OSError as e:
         raise UsageError(f"--jd {arg}: {e}") from e
     try:
@@ -63,7 +64,7 @@ def _reconcile(cfg, ns) -> int:
 
 
 def _score(cfg, ns) -> int:
-    return J.score(cfg, ns.slug, ns.fit, ns.note)
+    return J.score(cfg, ns.slug, ns.fit, ns.note, years=ns.years, gaps=ns.gaps)
 
 
 def _check(cfg, ns) -> int:
@@ -77,6 +78,21 @@ def _tailor(cfg, ns) -> int:
 def _build(cfg, ns) -> int:
     from . import build as B
     return B.build(cfg, ns.slug, resume=ns.resume, cover=ns.cover, outdir=ns.outdir)
+
+
+def _prep(cfg, ns) -> int:
+    from . import apply as A
+    return A.prep(cfg, ns.slug, force=ns.force)
+
+
+def _research(cfg, ns) -> int:
+    from . import apply as A
+    return A.research(cfg, ns.slug, force=ns.force)
+
+
+def _email(cfg, ns) -> int:
+    from . import apply as A
+    return A.email(cfg, ns.slug, force=ns.force)
 
 
 def _status(cfg, ns) -> int:
@@ -134,6 +150,9 @@ HANDLERS = {
         "tailor": _tailor,
         "status": _status,
         "build": _build,
+        "prep": _prep,
+        "research": _research,
+        "email": _email,
         "rank": _rank,
         "board": _board,
         "show": _show,
@@ -172,6 +191,8 @@ def commands(groups) -> None:
     a.add_argument("slug")
     a.add_argument("--fit", help="1-5, or `suggested` (see `jobs score SLUG` for the working)")
     a.add_argument("--note", default="")
+    a.add_argument("--years", action="store_true", help="under the bar for experience length (with [next] drop)")
+    a.add_argument("--gaps", default="", help="under the bar for these missing skills: \"KQL, macOS\" (with [next] drop)")
     a = js.add_parser("check", help="coverage of a posting by your resume and facts")
     a.add_argument("slug")
     a.add_argument("--resume")
@@ -191,6 +212,13 @@ def commands(groups) -> None:
     a.add_argument("--resume", help="the .tex to build (default: the role's `resume` field)")
     a.add_argument("--cover", help="the cover letter .tex (default: cover-letter-<x>.tex beside resume-<x>.tex)")
     a.add_argument("--outdir", help="build a copy here instead of the role's PDF folder (allowed for sent roles)")
+    for verb, what in (("research", "research.md: what the posting and your records say about the company, "
+                                    "with [FILL] sections for a read of its site and news"),
+                       ("prep", "prep.md: interview prep from the posting, facts.md, your story bank and research.md"),
+                       ("email", "email.md: a draft application email and short note, signed from [profile]")):
+        a = js.add_parser(verb, help=what)
+        a.add_argument("slug")
+        a.add_argument("--force", action="store_true", help="rewrite the file if it exists (you may have filled it in)")
     js.add_parser("rank", help="what to score, what to apply to, what is in flight")
     a = js.add_parser("board", help="every role in one table")
     a.add_argument("--status")

@@ -27,6 +27,10 @@ tool offer is decided with `--source scout:N` / `--source KEY` (`--by tool`, or 
 they raised it first). Record every offer, the declined ones too: `ken branch <topic>` reads them
 back as offer quality. Pieces nest at most two deep.
 
+In a printout, the detour's teaching goes inside `:::branch <decision or topic>` ... `:::`, where it
+happened, so the conversation keeps its thread and a reader can skip it. A detour that belongs to
+another topic is written up there too (its own foundations note); the printout keeps only the talk.
+
 Once a concept has pieces, ask them to recall the pieces from memory before teaching the whole
 again: `ken recall <topic> <concept> --listed "first; second"`. `ken map <topic>` shows each
 concept climbed, ready, or waiting on its pieces.
@@ -46,4 +50,6 @@ be shared, so moving down, up and sideways are all normal, in any order that hel
   gaps feel solid. The check is teaching, so it is not recorded.
 - **Keep the trail.** Say what led here and return to the question that started it, so going down
   cannot drift away from the goal.
-- **Wide, then deep.** Give the overview first. Gaps found in the depth become more pieces to move to.
+- **Wide, then deep.** Give the overview first and record it (`ken taught <topic> <concept> --overview`);
+  `trail` and `session` say "wide first" when a piece is entered before its whole had one. Gaps found in
+  the depth become more pieces to move to.

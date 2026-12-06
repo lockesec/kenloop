@@ -12,6 +12,14 @@ old each posting is. Buckets, from your [digest] settings:
                 chief); a posting outside the US; or neither family nor place fits (counted by
                 reason, never listed one by one)
 
+Experience asked: when [profile] years is set, a posting whose required experience is one year
+above it drops from apply first to stretch, and one asking two or more years above it is set
+aside ("asks 5+ years (you have 3)"). The ask read is the LARGEST one outside preferred, company
+and benefits text, as `jobs score` reads it: a posting's sub-skill asks ("1 year of PowerShell")
+are smaller than its main one. Every row shows the ask it read, and set-aside rows are counted
+by that reason, so a wrong read is visible. Without [profile] years nothing is judged, and the digest
+says so at the top rather than reading as "no posting asked too much".
+
 A posting whose title matches no family, or holds one of your `exclude` words ("product
 manager", "sales"), is outside your search and is only counted. A board
 that did not answer, or answered with a partial listing, is named at the top: an unreachable
@@ -30,17 +38,49 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import re
 
 from ..core import home as H
 from ..core.errors import NOT_EVALUABLE, OK, NotEvaluable
 from . import roles as R
+from . import sections as Sec
 from . import sources as S
 from . import wants as W
 
 BUCKETS = ("apply first", "stretch", "worth a look", "set aside")
 TOP_PICKS = 5                    # new apply-first rows shown at the top; the rest are counted
 FOLLOW_UP_DAYS = (7, 14, 30)     # portal check, short note, suggest closing as no_response
+YEARS_STRETCH = 1                # ask this many years above [profile] years: apply first -> stretch
+YEARS_ASIDE = 2                  # this many or more above: set aside
+_NOT_AN_ASK = ("preferred", "company", "benefits", "legal")  # every other section counts: a heading
+                                 # kenloop did not type ("What You Bring") leaves its lines in the one above
+
+
+def years_asked(cfg, jd: str):
+    """The largest years-of-experience ask outside preferred/company/benefits text, or None."""
+    if not jd:
+        return None
+    lines = Sec.split(jd, getattr(cfg, "headings", None) or None)
+    # with typed sections, the text above the first heading is the company intro ("nearly 20 years
+    # of industry contributions"), not an ask; without them it may be the whole posting
+    skip = _NOT_AN_ASK + (("none",) if Sec.found(lines) else ())
+    asks = [y["min"] for y in Sec.years(lines) if y["kind"] not in skip]
+    return max(asks) if asks else None
+
+
+def profile_years(cfg):
+    """[profile] years as a number, None when unset; a value that is not a number raises."""
+    raw = (getattr(cfg, "profile", None) or {}).get("years")
+    if raw in (None, ""):
+        return None
+    try:
+        y = float(raw)
+    except (TypeError, ValueError):
+        raise NotEvaluable(f"config: [profile] years = {raw!r} is not a number of years") from None
+    if isinstance(raw, bool) or not math.isfinite(y) or y < 0:      # nan, inf and -3 compared as numbers
+        raise NotEvaluable(f"config: [profile] years = {raw!r} is not a number of years (0 or more)")
+    return y
 
 
 def parse(table: dict, error) -> dict:
@@ -109,7 +149,7 @@ def place(p: dict, near: list) -> tuple:
             return True, "remote (country not stated)", None
         return False, f"remote, outside the US? ({loc})", False
     low = loc.lower()
-    if any(n in low for n in near):
+    if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", low) for n in near):    # 'lake' is not in 'blakeley'
         return True, f"{wp or 'on site or hybrid'}, near ({loc})", True
     if not loc:
         return False, "location not stated", None
@@ -150,9 +190,26 @@ def _same_org(meta: dict, row: dict) -> bool:
 
 
 def _id_match(job_id: str, ext_id: str) -> bool:
-    """The record's job_id is the posting's id, or (Workday) the requisition its /job/ path ends with."""
-    return bool(job_id) and bool(ext_id) and (
-        job_id == ext_id or (ext_id.startswith("/job/") and ext_id.endswith("_" + job_id)))
+    """The record's job_id is the posting's id, or (Workday) the requisition its /job/ path ends with.
+    Two Workday paths match on that requisition: a retitled posting changes its path, not its req."""
+    if not (job_id and ext_id):
+        return False
+    if job_id == ext_id or (ext_id.startswith("/job/") and ext_id.endswith("_" + job_id)):
+        return True
+    if not (job_id.startswith("/job/") and ext_id.startswith("/job/")):
+        return False
+    a, b = _requisition(job_id), _requisition(ext_id)
+    return bool(a) and a == b
+
+
+_REQ = re.compile(r"_(R\d[\w-]*)$")
+
+
+def _requisition(path: str):
+    """The requisition a Workday /job/ path ends with: everything from the first _R<digit>, since some
+    tenants put an underscore inside it (Arctic Wolf R26_554). None when the path carries no such tail."""
+    m = _REQ.search(path.rsplit("/", 1)[-1])
+    return m.group(1) if m else None
 
 
 _STATUS_RANK = {s: i for i, s in enumerate(
@@ -167,6 +224,21 @@ def tracked_role(row: dict, roles: list):
     hits = [(slug, m) for slug, m in roles
             if (url and _norm_url(m.get("source_url")) == url)
             or (_id_match(m.get("job_id") or "", row.get("ext_id") or "") and _same_org(m, row))]
+    return min(hits, key=lambda sm: _STATUS_RANK.get(sm[1].get("status"), 99)) if hits else None
+
+
+def _title_key(title) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+
+def related_role(row: dict, roles: list):
+    """(slug, meta) of a tracked role at the same company with the same title as this UNtracked
+    posting: a second opening or a repost. Found in use (2026-11-12): a Zscaler 'Detection Analyst'
+    posted under a new id showed as NEW with nothing saying the same title was applied to two days
+    before. It is noted on the row, never moved out of the tables: it is a different posting."""
+    key = _title_key(row.get("title"))
+    hits = [(slug, m) for slug, m in roles
+            if key and _title_key(m.get("role")) == key and _same_org(m, row)]
     return min(hits, key=lambda sm: _STATUS_RANK.get(sm[1].get("status"), 99)) if hits else None
 
 
@@ -213,6 +285,8 @@ def pay_label(cfg, p: dict) -> tuple:
     per = W.PER_YEAR.get(pay["interval"], 1)
     lo, hi = pay["min"] * per, pay["max"] * per
     shown = f"{W._money(lo, pay['currency'])}-{W._money(hi, pay['currency'])}"
+    if W.implausible(pay):
+        shown += " (as posted; looks mistyped)"
     return verdict, why, shown + (" (hourly)" if pay["interval"] == "hour" else "")
 
 
@@ -238,7 +312,15 @@ def bucket(cfg, p: dict, settings: dict) -> dict | None:
         b, reason = "worth a look", "" if fits else "you would have to move"
     else:
         b, reason = "set aside", "not a preferred family, and not in a place you said yes to"
-    return {"bucket": b, "reason": reason, "family": fam["name"], "senior": senior, "where": where,
+    ask, mine = years_asked(cfg, p.get("jd") or ""), profile_years(cfg)
+    if ask is not None and mine is not None and b != "set aside":
+        over = ask - mine
+        said = f"asks {ask}+ years (you have {mine:g})"
+        if over >= YEARS_ASIDE:
+            b, reason = "set aside", said
+        elif over >= YEARS_STRETCH and b == "apply first":
+            b, reason = "stretch", said
+    return {"bucket": b, "years": ask, "reason": reason, "family": fam["name"], "senior": senior, "where": where,
             "place_rank": place_rank(where, p.get("location"), settings.get("place_order", [])),
             "pay": pay, "flag": why if verdict == "flag" else "", "title": p.get("title") or "",
             "org": p.get("org"), "board": p.get("board"), "ext_id": p.get("ext_id") or "",
@@ -261,12 +343,15 @@ def render(rows: list, report: dict, today, settings: dict) -> str:
         out.append(f"- NOT REACHED: {e} (its postings are missing from this digest)")
     for e in report["partial"]:
         out.append(f"- PARTIAL: {e}")
+    if report.get("years_unjudged"):
+        out.append("- YEARS NOT JUDGED: [profile] years is not set in config.toml, so no posting was moved "
+                   "for the experience it asks.")
     new = sum(1 for r in rows if r["new"])
     out += ["", f"{len(rows)} posting(s) in your families, {new} new since the last digest; "
                 f"{report['outside']} outside them (not listed).", ""]
     if report.get("roles_damaged"):
         out += [f"TRACKED ROLES NOT FULLY READ: {report['roles_damaged']} role record(s) are damaged, so a posting "
-                "below may be one you already track (`ken jobs list` names them).", ""]
+                "below may be one you already track (`ken jobs board` names them).", ""]
     moved = [r for r in rows if _left_tables(r) and r["bucket"] != "set aside"]
     picks = [r for r in rows if r["bucket"] == "apply first" and r["new"] and not r.get("tracked")]
     picks.sort(key=lambda r: (r.get("place_rank", 0), bool(r["flag"]), r["posted"] is None,
@@ -309,7 +394,8 @@ def render(rows: list, report: dict, today, settings: dict) -> str:
         out.append(f"## Already tracked ({len(moved)})")
         out.append("")
         for r in sorted(moved, key=lambda r: (_STATUS_RANK.get(r["tracked"]["status"], 99), r["org"] or "", r["title"])):
-            out.append(f"- {r['org']}: {r['title']}: {_tracked_label(r['tracked'])} (`{r['tracked']['slug']}`)")
+            out.append(f"- {R.md_cell(r['org'])}: {R.md_cell(r['title'])}: {_tracked_label(r['tracked'])} "
+                       f"(`{r['tracked']['slug']}`)")
         out.append("")
     out += _follow_up_lines(report.get("followups") or [])
     aside = [r for r in rows if r["bucket"] == "set aside"]
@@ -327,14 +413,19 @@ def render(rows: list, report: dict, today, settings: dict) -> str:
 
 
 def _line(r: dict, today, new_col: bool = True) -> str:
-    role = f"[{r['title']}]({r['url']})" if r["url"] else r["title"]
+    role = R.md_link(r["title"], r["url"])          # a board's title and URL are its data, never markup
     if r.get("tracked"):
         role += f" (tracked: {r['tracked']['status']})"
+    elif r.get("related"):
+        role += (f" (same title as tracked `{r['related']['slug']}`, {_tracked_label(r['related'])}: "
+                 "a different posting)")
+    if r.get("years") is not None:
+        role += f" (asks {r['years']}+ yrs)"
     note = f" ({r['reason']})" if r["reason"] else ""
     flag = f" FLAG: {r['flag']}" if r["flag"] else ""
     first = f"| {'NEW' if r['new'] else ''} " if new_col else ""
-    return (f"{first}| {_age(r['posted'], today)} | {r['org']} | {role} | "
-            f"{r['where']}{note} | {r['pay']}{flag} |").replace("\n", " ")
+    return (f"{first}| {_age(r['posted'], today)} | {R.md_cell(r['org'])} | {role} | "
+            f"{R.md_cell(r['where'] + note)} | {R.md_cell(str(r['pay']) + flag)} |").replace("\n", " ")
 
 
 def _follow_up_lines(ups: list) -> list:
@@ -380,14 +471,17 @@ def run(cfg, settings: dict, today=None, write: bool = True, progress: bool = Fa
         seen = json.loads(seen_path.read_text(encoding="utf-8")) if seen_path.is_file() else {}
     except (OSError, ValueError) as e:
         raise NotEvaluable(f"{seen_path} could not be read ({e}): 'new' cannot be told from 'seen'") from e
-    report = {"boards": len(cfg.targets), "reached": 0, "errors": [], "partial": [], "outside": 0}
+    if not isinstance(seen, dict):
+        raise NotEvaluable(f"{seen_path} holds {type(seen).__name__}, not an object: 'new' cannot be told from 'seen'")
+    report = {"boards": len(cfg.targets), "reached": 0, "errors": [], "partial": [], "outside": 0,
+              "years_unjudged": profile_years(cfg) is None}
     roles, damaged = R.scan(cfg)
     report["roles_damaged"] = len(damaged)
     listed: set = set()
     rows, keys = [], set()
     for t in cfg.targets:
-        # Workday is searched server side, once per search word; the others list everything
-        words = (settings["search"] or [""]) if t["board"] == "workday" else [None]
+        # Workday and iCIMS are searched server side, once per search word; the others list everything
+        words = (settings["search"] or [""]) if t["board"] in ("workday", "icims") else [None]
         reached = False
         for w in words:
             label = f"{t['board']}:{t['org']}" + (f" ({w!r})" if w else "")
@@ -419,6 +513,11 @@ def run(cfg, settings: dict, today=None, write: bool = True, progress: bool = Fa
                     row["tracked"] = {"slug": hit[0], "status": hit[1].get("status"),
                                       "applied": hit[1].get("applied") or "",
                                       "reason": (hit[1].get("outcome") or {}).get("closed_reason") or ""}
+                else:
+                    rel = related_role(row, roles)
+                    if rel:
+                        row["related"] = {"slug": rel[0], "status": rel[1].get("status"),
+                                          "applied": rel[1].get("applied") or "", "reason": ""}
                 rows.append(row)
         report["reached"] += reached
     report["followups"] = follow_ups(roles, today, listed)

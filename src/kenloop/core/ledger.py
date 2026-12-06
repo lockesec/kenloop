@@ -11,6 +11,15 @@ line; promotions refused while branches skipped):
   withdrawn claim back on; a skipped rename splits a concept's history).
 - **append** refuses past damage: a row appended to a ledger that cannot be read in full would be
   read against a record nobody can check.
+- **no row from the future**: a row dated more than a day after today (a wrong system clock when it was
+  written, or a hand-written row) is a PROBLEM like any other damage. Read as fact it would show an
+  answer not yet given as fresh, and every view that ages evidence would compute a negative age. One
+  day of grace: a row dated tomorrow is a clock or time-zone skew between two
+  machines appending to one home, so it is READ, not damage, but it earns nothing until its date
+  arrives (`learn.history` holds it back; the day it arrives, `rebuild` takes it in).
+- **an append is whole and durable**: a file whose last line has no newline gets one first (else the
+  row joins the line before it and both are lost), and the row is flushed to disk before the caller
+  writes anything derived from it (concepts.json).
 - **order is position**: a reader that needs "since X" uses the row's index in the file, never its
   date (two rows can share a day).
 - Every ledger is DECLARED in `LEDGERS`; the declaration writes `.gitattributes` (`merge=union`, so
@@ -18,11 +27,14 @@ line; promotions refused while branches skipped):
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import NotEvaluable
+from . import home as H
+from .errors import NewerValue, NotEvaluable
 
 
 @dataclass(frozen=True)
@@ -38,7 +50,13 @@ LEDGERS = (
     Ledger("placement.jsonl", "topic", "placement answers on the topic's scale"),
     Ledger("recall.jsonl", "topic", "what you listed when recalling a concept's pieces"),
     Ledger("renames.jsonl", "topic", "concept renames, so history follows a renamed concept", strict=True),
+    Ledger("regrades.jsonl", "topic", "corrections to a graded answer: which answer, the new result, who and why "
+           "(the answer's own log row is never rewritten)", strict=True),
+    Ledger("moves.jsonl", "topic", "concepts moved to another topic, so replay here skips their carried rows",
+           strict=True),
     Ledger("promotions.jsonl", "topic", "interest concepts promoted to job skills, and revoked", strict=True),
+    Ledger("assessments.jsonl", "topic", "outside assessments of a cert topic (a vendor practice test), per area: "
+           "a second rater for the tutor's marks (never evidence)"),
     Ledger("marks.jsonl", "topic", "how an idea feels to you: problem, fuzzy, solid (last row wins; never evidence)"),
     Ledger("asks.jsonl", "home", "questions you asked and the rungs built under them"),
     Ledger("branches.jsonl", "home", "every branch decision: piece, before, topic, note, declined"),
@@ -46,6 +64,10 @@ LEDGERS = (
     Ledger("sessions.jsonl", "home", "the session journal: one closed study session per row (never evidence)"),
     Ledger("tutor_gaps.jsonl", "home", "misses the teaching caused, counted against the tutor (never evidence)"),
     Ledger("focus.jsonl", "home", "where `next` points: every pivot, its day and why (last row wins)", strict=True),
+    Ledger("links.jsonl", "home", "how a concept in one topic relates to one in another: contains, related or "
+           "before; a tutor row is a proposal until the learner confirms it", strict=True),
+    Ledger("proposals.jsonl", "home", "where the tutor proposed to start, its evidence and the learner's verdict "
+           "(never evidence)", strict=True),
     Ledger("trail.jsonl", "home", "the path from what started a study thread: each step down and back", strict=True),
 )
 
@@ -77,9 +99,24 @@ def _lines(p: Path) -> tuple:
         return out, problems
 
 
-def read(p: Path, check=None) -> tuple:
+_NEWER_SAID: set = set()      # said once per command (cli.dispatch clears it), not once per read
+
+
+def _say_newer(what: str) -> None:
+    if what not in _NEWER_SAID:
+        _NEWER_SAID.add(what)
+        H.warn(f"warn: {what}: a value this ken does not know, most likely written by a newer ken; the row "
+               "is kept but not read as evidence here (upgrade ken, or fix the line if it was typed by hand)")
+
+
+NEWER = "_newer"      # in memory only: a row a newer ken wrote, kept in place when the reader asks for it
+
+
+def read(p: Path, check=None, keep_newer=False) -> tuple:
     """(rows, problems) from one ledger file; `check(row)` raises ValueError/KeyError/TypeError on a
-    row it cannot accept. A missing file is ([], []): nothing recorded yet."""
+    row it cannot accept. A missing file is ([], []): nothing recorded yet. A row a newer ken wrote
+    (NewerValue) is left out, or with `keep_newer` kept in its place marked NEWER: a reader that counts
+    rows by position (regrades name 'the n-th answer that day') must still see it (review 2026-12-05)."""
     p = Path(p)
     if not p.exists():
         return [], []
@@ -94,6 +131,12 @@ def read(p: Path, check=None) -> tuple:
                 raise TypeError("not a JSON object")
             if check:
                 check(r)
+            _not_future(r, GRACE_DAYS)
+        except NewerValue as err:     # not damage: a newer ken's row, kept on disk, no credit here
+            _say_newer(f"{'/'.join(p.parts[-2:])} line {n}: {err}")     # the topic too: log.jsonl is in each
+            if keep_newer:
+                rows.append({**r, NEWER: str(err)})
+            continue
         except (ValueError, KeyError, TypeError) as err:
             problems.append(f"{p.name} line {n}: {err}")
             continue
@@ -102,6 +145,18 @@ def read(p: Path, check=None) -> tuple:
         raise NotEvaluable(f"{p} is damaged ({problems[0]}); it cannot be read in part, because a skipped "
                            "row would change what the rest means. Fix the line by hand")
     return rows, problems
+
+
+GRACE_DAYS = 1      # a row this far ahead is skew between two clocks: read, but no credit until its day
+
+
+def _not_future(r: dict, grace: int = 0) -> None:
+    d = r.get("date")
+    last = (H.today() + _dt.timedelta(days=grace)).isoformat()
+    if isinstance(d, str) and H._ISO_DATE.fullmatch(d) and d > last:
+        raise ValueError(f"dated {d}, {'more than a day ' if grace else ''}after today ({H.today().isoformat()}): the "
+                         "clock was wrong when it was written, or the row was written by hand; fix the date (it is "
+                         "never read as evidence)")
 
 
 def declared_strict(name: str) -> bool:
@@ -119,7 +174,15 @@ def append(p: Path, row: dict, check=None, verified: bool = False) -> dict:
                            "past the damage. Fix the line, then try again")
     if check:
         check(row)
+    _not_future(row)                  # what is written now is dated today: no grace for the writer
     p.parent.mkdir(parents=True, exist_ok=True)
+    lead = ""
+    if p.exists() and p.stat().st_size:
+        with open(p, "rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            lead = "" if fh.read(1) == b"\n" else "\n"   # a hand edit left no newline: never join two rows
     with open(p, "a", encoding="utf-8") as fh:            # an append is the record's own unit
-        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        fh.write(lead + json.dumps(row, ensure_ascii=False) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())         # on disk before anything derived from it (concepts.json) is written
     return row

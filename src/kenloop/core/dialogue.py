@@ -120,7 +120,7 @@ def beliefs(cfg, slug, concept=None) -> int:
     and what was left open: behaviour, never a curiosity score."""
     state = L.load_state(cfg, slug)
     want = L.resolve_concept(state, concept) if concept else ""
-    log = L.read_log(cfg, slug)[0]
+    log = L.history(cfg, slug)[0]
     rows = [r for r in log if r.get("mode") == "dialogue" and (not want or r["concept"] == want)]
     title = L.load_config(cfg, slug).get("title", slug)
     print(f"beliefs: {title}" + (f" ({want})" if want else ""))

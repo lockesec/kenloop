@@ -197,19 +197,19 @@ def test_the_tool_offers_from_the_record_and_forgets_what_is_decided(cfg, fv):
     _talked(cfg, broke="thought the binary is the same on every chip", next="learn about linkers",
             hint_depth=4)
     _place(cfg, 1, "miss")
-    srcs = {c["source"].rsplit(":", 1)[-1]: c for c in B.candidates(cfg, "fv")}
+    srcs = {c["source"].rsplit(":", 1)[-1]: c for c in B.candidates(cfg, "fv")[0]}
     assert {"broke", "next", "hint", "rung1"} <= set(srcs)
     key = srcs["next"]["source"]
     with pytest.raises(UsageError, match="--by is tool"):
         _br(cfg, STM, note="linkers", by="tutor", source=key)
     _br(cfg, STM, note="linkers", by="tool", source=key)
-    assert key not in {c["source"] for c in B.candidates(cfg, "fv")}
+    assert key not in {c["source"] for c in B.candidates(cfg, "fv")[0]}
     assert B.ratios(cfg, B.read(cfg)[0])["by_tool"] == 1
 
 
 def test_a_gap_already_on_the_syllabus_is_not_offered(cfg, fv):
     _talked(cfg, broke="never heard of undefined behaviour")
-    assert not any(c["source"].endswith(":broke") for c in B.candidates(cfg, "fv"))
+    assert not any(c["source"].endswith(":broke") for c in B.candidates(cfg, "fv")[0])
 
 
 def test_a_damaged_branch_record_refuses_to_append_and_reports(cfg, home, fv, capsys):

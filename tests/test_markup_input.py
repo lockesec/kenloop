@@ -201,3 +201,22 @@ def test_a_posting_with_nothing_visible_is_refused(tmp_path, jd):
     f = tmp_path / "jd.txt"
     f.write_text(jd)
     assert cli.main(["--home", str(h), "jobs", "intake", "--company", "A", "--role", "B", "--jd", str(f)]) == 2
+
+
+def test_a_latex_preamble_is_never_read_as_resume_text(tmp_path):
+    """`\\usepackage{TLCresume}` read as a CamelCase claim. Package and class
+    names live in the preamble and say nothing about the learner; the body still reads."""
+    from kenloop.career import ats
+    p = tmp_path / "r.tex"
+    p.write_text("\\documentclass[11pt]{article}\n\\usepackage{TLCresume}\n\\RequirePackage{KubeStyle}\n"
+                 "\\begin{document}\nTriage alerts in Splunk.\n\\end{document}\n")
+    text = ats.resume_text(p)
+    assert "TLCresume" not in text and "KubeStyle" not in text and "article" not in text
+    assert "Splunk" in text
+
+
+def test_a_tex_fragment_without_a_preamble_still_reads_whole(tmp_path):
+    from kenloop.career import ats
+    p = tmp_path / "s.tex"
+    p.write_text("\\section*{Skills}\nPython and Splunk\n")
+    assert "Python" in ats.resume_text(p) and "Splunk" in ats.resume_text(p)

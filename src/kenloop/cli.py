@@ -30,6 +30,8 @@ CONFIG_TEMPLATE = "# " + H.NAME + """ settings. Every key is optional.
 [profile]
 # name = "Your Name"
 # resume = "resumes/resume.md"
+# email = ""; phone = ""; location = ""   # `jobs email` signs with these and name
+# stories = "stories.md"        # `jobs prep`: one `### Title` per story, matched to a posting's terms
 
 [build]                         # `jobs build`: LaTeX resumes to PDF (needs tectonic and poppler)
 # pdf_root = "pdf"              # sent/ ready/ old/<slug>, by whether the employer has the PDFs
@@ -53,6 +55,7 @@ half_life_days = 60
 probe_bonus = 2.0
 
 [next]
+# drop = false                 # true: a fit under the bar drops the role (status passed), and `jobs score` must say why
 bar = 4.0
 deadline_days = 3
 min_bucket_demand = 2.0
@@ -101,6 +104,7 @@ def init(home, how) -> int:
         if not p.exists():
             H.write_text(p, text)
             made.append(name)
+    H.check_format(home)
     print(f"{'initialised' if new else 'already initialised'}: {home} (from {how})"
           + ("" if new or not made else f"; recreated {', '.join(made)} (the missing file was written "
                                            "from the template)"))
@@ -148,11 +152,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 def dispatch(ns) -> int:
     from . import loop
+    from .career import ats as _ats
     from .career import config as CC
+    _ats._WARNED.clear()                     # a warning is said once per command, not once per process
+    LG._NEWER_SAID.clear()
     home, how = H.resolve_home(ns.home)
+    H.today()                                # a bad KENLOOP_TODAY is a usage error for every command
+    if home.exists() and not home.is_dir():
+        raise UsageError(f"the data directory {home} (from {how}) is a file, not a directory; point "
+                         f"--home or KENLOOP_HOME at a directory")
     if ns.cmd == "init":
         return init(home, how)
-    cfg = CC.load(home, how)
+    if not home.is_dir():
+        return _dispatch(ns, home, how)
+    with H.locked(home):              # one command at a time per home: the CLI and ken-mcp both write
+        return _dispatch(ns, home, how)
+
+
+def _dispatch(ns, home, how) -> int:
+    from . import loop
+    from .career import config as CC
+    cfg = CC.load(home, how, strict=ns.cmd == "jobs")    # a broken career section stops only the job search
+    H.check_format(home)
+    if cfg.career_error and ns.cmd != "doctor":
+        H.warn(f"warn: {cfg.career_error}; the job-search sections are not read until it is fixed (`{H.PROG} doctor`)")
     if ns.cmd == "next":
         from .core import focus as FO
         lane, topic, label = FO.resolve(cfg, ns.lane, ns.topic)
@@ -175,6 +198,9 @@ def main(argv=None) -> int:
     except KenloopError as e:
         print(f"{H.PROG}: {e}", file=sys.stderr)
         return e.code
+    except UnicodeDecodeError as e:   # a read, not a write: a file or a fetched page
+        print(f"{H.PROG}: text read that is not valid UTF-8, result NOT EVALUABLE: {e}", file=sys.stderr)
+        return NOT_EVALUABLE
     except UnicodeError as e:         # a lone surrogate or invalid byte in an argument or a posting
         print(f"{H.PROG}: text that cannot be written as UTF-8, result NOT EVALUABLE: {e}", file=sys.stderr)
         return NOT_EVALUABLE

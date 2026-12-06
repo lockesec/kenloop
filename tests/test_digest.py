@@ -173,7 +173,7 @@ def test_workday_reads_detail_and_reports_a_partial_listing(home, monkeypatch):
 
     def fake_post(url, payload):
         calls.append(payload["offset"])
-        return {"total": 500, "jobPostings": posts}
+        return {"total": S.WORKDAY_MAX + 500, "jobPostings": posts}
 
     def fake_get(url):
         return {"jobPostingInfo": {"jobDescription": "<p>Do SOC work</p>", "startDate": "2030-03-18",
@@ -182,10 +182,32 @@ def test_workday_reads_detail_and_reports_a_partial_listing(home, monkeypatch):
     monkeypatch.setattr(S, "_post_json", fake_post)
     monkeypatch.setattr(S, "_get_json", fake_get)
     res = S.fetch("workday", "acme", cfg, keyword="soc", target=target)
-    assert res.status == "ok" and not res.complete and res.total == 500
+    assert res.status == "ok" and not res.complete and res.total == S.WORKDAY_MAX + 500
     assert len(res.postings) == S.WORKDAY_MAX and calls[-1] == S.WORKDAY_MAX - S.WORKDAY_PAGE
     p = res.postings[0]
     assert p["posted"] == "2030-03-18" and p["location"] == "Remote - US" and "SOC work" in p["jd"]
+
+
+def test_workday_reads_a_listing_past_the_old_200_cap_to_the_end(home, monkeypatch):
+    """2026-11-12 digest: three boards stopped at 200 of 382 / 1659 / 2000. A listing under the cap
+    is read to its end, every page, and is complete."""
+    cfg = CC.load(home)
+    target = {"board": "workday", "org": "acme", "host": "acme.wd1.myworkdayjobs.com", "site": "External"}
+    total, calls = 382, []
+
+    def fake_post(url, payload):
+        calls.append(payload["offset"])
+        n = max(0, min(S.WORKDAY_PAGE, total - payload["offset"]))
+        return {"total": total, "jobPostings": [{"title": f"Analyst {payload['offset'] + i}",
+                                                 "externalPath": f"/job/y_{payload['offset'] + i}",
+                                                 "locationsText": "Remote"} for i in range(n)]}
+
+    monkeypatch.setattr(S, "_post_json", fake_post)
+    monkeypatch.setattr(S, "_get_json", lambda url: {"jobPostingInfo": {}})
+    res = S.fetch("workday", "acme", cfg, keyword="security", target=target, detail_for=lambda t: False)
+    assert res.status == "ok" and res.complete and len(res.postings) == total
+    assert calls == list(range(0, total, S.WORKDAY_PAGE))  # every page once, none past the end
+    assert S.WORKDAY_MAX >= 2000
 
 
 def test_reconcile_never_marks_gone_from_a_partial_listing(home, monkeypatch, capsys):
@@ -273,6 +295,26 @@ def test_match_by_url_and_by_workday_requisition(dcfg, home):
     assert D.tracked_role({"org": "acme", "ext_id": "/job/Remote/Other_R30635", "url": ""}, roles) is None
 
 
+def test_a_second_posting_of_a_tracked_title_is_marked_related_not_moved(dcfg, home):
+    """Found in use (2026-11-12): Zscaler 'Detection Analyst' under a new id (5277840007) showed as NEW
+    and bare, while the posting applied to on 11-10 (5219486007) sat under Already tracked."""
+    roles = [("redcanary-detection-analyst", {"company": "Zscaler (Red Canary)", "org": "zscaler",
+                                              "role": "Detection Analyst", "status": "applied",
+                                              "applied": "2026-11-10", "job_id": "5219486007"})]
+    new = {"org": "zscaler", "ext_id": "5277840007", "url": "https://boards.test/zscaler/5277840007",
+           "title": "Detection  Analyst"}
+    assert D.tracked_role(new, roles) is None                                # a different posting
+    assert D.related_role(new, roles)[0] == "redcanary-detection-analyst"
+    assert D.related_role(dict(new, title="Detection Engineer"), roles) is None
+    assert D.related_role(dict(new, org="globex"), roles) is None            # same title elsewhere: unrelated
+    row = {"new": True, "posted": None, "org": "zscaler", "title": "Detection Analyst", "url": new["url"],
+           "reason": "", "flag": "", "where": "remote", "pay": "not stated",
+           "related": {"slug": "redcanary-detection-analyst", "status": "applied", "applied": "2026-11-10",
+                       "reason": ""}}
+    line = D._line(row, None)
+    assert "(same title as tracked `redcanary-detection-analyst`, already applied 11-10: a different posting)" in line
+
+
 def test_the_same_job_id_at_another_company_is_not_a_match(dcfg, home):
     roles = [("globex-soc", {"company": "Globex", "role": "r", "status": "applied", "job_id": "77",
                              "source_url": "https://boards.test/globex/jobs/77"})]
@@ -339,3 +381,71 @@ def test_a_damaged_role_record_is_named_not_ignored(dcfg, home):
     (home / "roles" / "broken" / "meta.json").write_text("{not json")
     _, text = _digest(dcfg)
     assert "TRACKED ROLES NOT FULLY READ: 1 role record(s) are damaged" in text
+
+
+YEARS_JD = {
+    "two": "Requirements:\n- 2+ years of experience in a SOC\n",
+    "four": "What You Bring To The Team: &nbsp;\n- 4+ years of experience in a SOC or DFIR role\n"
+            "Preferred Qualifications\n- 6 years of experience with Splunk\n",
+    "five": "Requirements:\n- 5+ years of experience in security operations\n"
+            "- 1 year of experience with PowerShell\n",
+    "range": "Qualifications:\n- 2-5 years in IT administration or security operations\n",
+    "intro": "Joining us means hard problems. With nearly 20 years of industry contributions we lead.\n"
+             "Your Experience\n- 2+ years of experience in penetration testing\n",
+    "standout": "What we need from you\n- 3 years of hands-on experience in vulnerability management\n"
+                "How to stand out (Preferred):\n- 5 years of relevant experience in cybersecurity\n",
+}
+
+
+def _years_cfg(home, years=None):
+    text = CONFIG + (f'\n[profile]\nyears = "{years}"\n' if years is not None else "")
+    (home / "config.toml").write_text(text)
+    return CC.load(home)
+
+
+def _years_board(home):
+    _board(home, [{"ext_id": k, "title": f"SOC Analyst {k}", "location": "Remote - US",
+                   "posted": "2030-03-19", "jd": jd} for k, jd in YEARS_JD.items()])
+
+
+def test_years_one_above_is_a_stretch_two_above_set_aside(home):
+    cfg = _years_cfg(home, 3)
+    _years_board(home)
+    rows, _, _ = D.run(cfg, cfg.digest, today=TODAY, write=False)
+    by = {r["title"].split()[-1]: r for r in rows}
+    assert by["two"]["bucket"] == "apply first" and by["two"]["years"] == 2
+    assert by["range"]["bucket"] == "apply first" and by["range"]["years"] == 2   # "years in", no "experience"
+    assert by["intro"]["bucket"] == "apply first" and by["intro"]["years"] == 2   # the intro's 20 is not an ask
+    assert by["standout"]["bucket"] == "apply first" and by["standout"]["years"] == 3   # its 5 is preferred
+    # an untyped-looking heading with &nbsp; is still read; the preferred 6 years never counts
+    assert by["four"]["bucket"] == "stretch" and by["four"]["years"] == 4
+    assert by["four"]["reason"] == "asks 4+ years (you have 3)"
+    # the largest ask wins over a sub-skill ask ("1 year of PowerShell")
+    assert by["five"]["bucket"] == "set aside" and by["five"]["reason"] == "asks 5+ years (you have 3)"
+
+
+def test_years_unset_is_said_not_read_as_nothing_asked_too_much(home):
+    cfg = _years_cfg(home)
+    _years_board(home)
+    rows, report, _ = D.run(cfg, cfg.digest, today=TODAY, write=False)
+    assert report["years_unjudged"] is True
+    assert all(r["bucket"] == "apply first" for r in rows)
+    text = D.render(rows, report, TODAY, cfg.digest)
+    assert "YEARS NOT JUDGED: [profile] years is not set" in text
+    assert "(asks 5+ yrs)" in text          # the ask is still shown on the row
+
+
+def test_years_set_renders_the_ask_and_groups_set_aside_by_it(home):
+    cfg = _years_cfg(home, 3)
+    _years_board(home)
+    rows, report, _ = D.run(cfg, cfg.digest, today=TODAY, write=False)
+    text = D.render(rows, report, TODAY, cfg.digest)
+    assert "YEARS NOT JUDGED" not in text
+    assert "- 1: asks 5+ years (you have 3)" in text
+
+
+def test_years_not_a_number_is_refused(home):
+    cfg = _years_cfg(home, "three")
+    _years_board(home)
+    with pytest.raises(NotEvaluable, match=r"\[profile\] years = 'three' is not a number"):
+        D.run(cfg, cfg.digest, today=TODAY, write=False)

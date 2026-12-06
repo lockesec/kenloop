@@ -30,8 +30,20 @@ def _check(r) -> None:
 
 
 def read(cfg, slug) -> tuple:
-    """(rows, problems). A line that cannot be read is reported, never skipped in silence."""
-    return LG.read(_file(cfg, slug), _check)
+    """(rows, problems). A line that cannot be read is reported, never skipped in silence. Each row
+    reads under the CURRENT ids (renames followed, for the whole and for its pieces), and a recall of
+    a concept moved to another topic is left out here, as its log rows are."""
+    rows, problems = LG.read(_file(cfg, slug), _check)
+    names, gone = L.renames(cfg, slug), L.moves(cfg, slug)
+    if not names and not gone:
+        return rows, problems
+    out = []
+    for r in rows:
+        cid = L.canonical(r["concept"], names)
+        if cid in gone:
+            continue
+        out.append({**r, "concept": cid, **{k: [L.canonical(x, names) for x in r[k]] for k in ("recalled", "missed")}})
+    return out, problems
 
 
 def missed(cfg, slug) -> dict:

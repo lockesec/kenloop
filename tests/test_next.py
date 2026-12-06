@@ -1,5 +1,6 @@
 """`next`: one fixture per rule where it fires and the rule above it does not."""
 import json
+import os
 
 
 from kenloop.career import jobs as J
@@ -192,10 +193,16 @@ def test_with_no_targets_the_fallback_is_a_question_not_a_job_search(cfg, home, 
 
 def test_an_untouched_unbanked_concept_is_study_not_nothing_is_ripe(cfg, home):
     """Adversarial run: untouched concepts waited while next said 'nothing is ripe', because the
-    fresh rule needs banked questions. The study graph's frontier fires instead: a dialogue first."""
+    fresh rule needs banked questions. The study graph's frontier fires instead. Never taught, it is
+    gone over first (a cold dialogue on an untaught rung contradicted ken-climb);
+    once taught, a dialogue."""
     _topic(cfg, home)
     e = pick(cfg)
-    assert e["rule"] == "study" and e["argv"][1:] == ["talk", "t", "d:c0"]
+    assert e["rule"] == "study" and e["argv"][1:] == ["dive", "t", "d:c0"] and "not taught yet" in e["reason"]
+    L.taught(cfg, "t", "d:c0", quiet=True)
+    os.environ["KENLOOP_TODAY"] = "2030-03-21"
+    e = pick(cfg)
+    assert e["rule"] == "reviews" and e["argv"][1:] == ["due", "t"]
 
 
 def test_study_takes_a_ladder_rung_you_asked_for_first(cfg, home):

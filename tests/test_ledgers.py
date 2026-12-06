@@ -84,3 +84,55 @@ def test_doctor_fix_adds_only_the_missing_ledger_lines(home, capsys):
     capsys.readouterr()
     loop.doctor(CC.load(home))
     assert ".gitattributes lacks" not in capsys.readouterr().out
+
+
+def _skew_home(tmp_path, value):
+    from kenloop import cli
+    h = tmp_path / "h"
+    assert cli.main(["--home", str(h), "init"]) == 0
+    assert cli.main(["--home", str(h), "plan", "t1", "--goal", "g"]) == 0
+    (h / "topics" / "t1" / "syllabus.md").write_text("## Concepts\n- net :: Alpha :: a\n- net :: Beta :: b\n")
+    assert cli.main(["--home", str(h), "sync", "t1"]) in (0, 1)
+    assert cli.main(["--home", str(h), "record", "t1", "net:alpha", "ok"]) == 0
+    log = h / "topics" / "t1" / "log.jsonl"
+    row = {**json.loads(log.read_text().splitlines()[0]), "concept": "net:beta", "qtype": value}
+    with open(log, "a") as f:
+        f.write(json.dumps(row) + "\n")
+    return h
+
+
+def test_a_newer_kens_value_is_kept_uncredited_and_never_locks_the_log(tmp_path, capsys):
+    """Read, warn, no credit. The study log is strict, so one row with a
+    question type this ken did not know (pbq, before it shipped) made every read and write refuse."""
+    from kenloop import cli
+    h = _skew_home(tmp_path, "hologram")
+    capsys.readouterr()
+    assert cli.main(["--home", str(h), "mastery", "t1"]) == 0
+    out = capsys.readouterr()
+    assert "qtype 'hologram'" in out.err and "newer ken" in out.err
+    assert "net:beta" in out.out and "0/0" in out.out.split("net:beta")[1].splitlines()[0]     # no credit
+    assert cli.main(["--home", str(h), "record", "t1", "net:beta", "ok"]) == 0                  # not locked
+    assert cli.main(["--home", str(h), "doctor"]) == 1                                           # named, not CLEAN
+    assert "FINDING t1/log.jsonl line 2: qtype 'hologram'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["Holo gram", 7, "OK"])
+def test_a_value_that_is_not_a_plain_word_is_still_damage(tmp_path, capsys, value):
+    from kenloop import cli
+    h = _skew_home(tmp_path, value)
+    capsys.readouterr()
+    assert cli.main(["--home", str(h), "record", "t1", "net:beta", "ok"]) == 2
+    assert "damage" in capsys.readouterr().err
+
+
+def test_the_format_stamp_is_written_once_and_a_newer_one_says_upgrade(tmp_path, capsys):
+    from kenloop import cli
+    from kenloop.core import home as H
+    h = tmp_path / "h"
+    assert cli.main(["--home", str(h), "init"]) == 0
+    assert (h / H.FORMAT_FILE).read_text() == f"{H.FORMAT}\n"
+    (h / H.FORMAT_FILE).write_text(f"{H.FORMAT + 1}\n")
+    capsys.readouterr()
+    cli.main(["--home", str(h), "due"])
+    assert "written by a newer ken" in capsys.readouterr().err
+    assert (h / H.FORMAT_FILE).read_text() == f"{H.FORMAT + 1}\n"          # never lowered

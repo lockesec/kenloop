@@ -114,3 +114,57 @@ def test_the_router_names_every_family_skill():
     router = (ROOT / "skills" / "ken-tutor" / "SKILL.md").read_text(encoding="utf-8")
     missing = [p.parent.name for p in SKILLS if p.parent.name != "ken-tutor" and p.parent.name not in router]
     assert missing == []
+
+
+# ---- every invocation parses in full, positionals included -------------------------
+# The convention a skill writes a command in: `<name>` is a placeholder (read as a value), `[...]` is
+# optional (left out), `a|b|c` means one of them (the first is parsed), `"..."` is text to fill in. A span that is only a
+# verb, or a verb and bare flags (`ken session`, `ken taught --note`), names it in prose: its flags
+# are checked above, it is not parsed. Everything else must parse with the real parser.
+
+def invocations(text: str) -> list:
+    spans = re.findall(r"```.*?\n(.*?)```", text, re.S) + re.findall(r"`([^`\n]*\bken [^`\n]*)`", text)
+    out = []
+    for span in spans:
+        span = span.replace("\\\n", " ")
+        for m in re.finditer(r"(?:^|[\s(])ken ([^\n`]+)", span):
+            line = re.sub(r"<[^<>]*>", "1", m.group(1))                     # placeholders
+            while re.search(r"\[[^\[\]]*\]", line):                         # [optional]: left out
+                line = re.sub(r"\[[^\[\]]*\]", "", line)
+            line = re.split(r"\s\|\s|\s#\s|\)\s*$", line)[0]                # a pipe, a comment, a closing paren
+            line = re.sub(r"(?<![\w-])([^\s|\"']+)(?:\|[^\s|\"']+)+", r"\1", line)   # a|b|c: the first
+            out.append(line.strip())
+    return out
+
+
+def parses(line: str) -> str:
+    """'' when `ken <line>` parses, or a reference to a verb; else the parser's complaint."""
+    import shlex
+    try:
+        argv = shlex.split(line)
+    except ValueError as e:
+        return f"not shell words: {e}"
+    head = argv[:2] if argv[:1] and argv[0] in GROUPS else argv[:1]
+    if all(t.startswith("-") for t in argv[len(head):]):
+        return ""                                   # a name in prose, not a command to run
+    try:
+        cli.build_parser().parse_args(argv)
+    except (SystemExit, Exception) as e:            # argparse exits; ken's parser raises UsageError
+        return str(e)
+    return ""
+
+
+@pytest.mark.parametrize("path", SKILLS + CONTRACTS, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_every_invocation_a_skill_writes_parses_in_full(path):
+    bad = [(line, why) for line in invocations(path.read_text(encoding="utf-8")) if (why := parses(line))]
+    assert not bad, bad
+
+
+def test_the_invocation_check_reads_the_convention_and_catches_a_missing_positional():
+    assert invocations("`ken place <topic> --rung <n> --result pass|partial|miss`") == \
+        ["place 1 --rung 1 --result pass"]
+    assert invocations("`ken record <t> <c> ok [--hint-depth 1-4 | --lookup] [--note \"x\"]`") == ["record 1 1 ok"]
+    assert parses("place 1 --rung 1 --result pass") == ""
+    assert parses("session") == "" and parses("taught --note") == ""      # names, not commands
+    assert "required" in parses("gap 1 1")                                # the text is missing
+    assert "invalid int" in parses("place 1 --rung N --result pass")      # N is not <N>

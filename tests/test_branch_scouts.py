@@ -39,7 +39,7 @@ def test_a_scout_needs_a_reason_and_is_not_stored_twice(t):
 def test_studying_the_concept_surfaces_the_scout_as_an_offer_and_in_talk(t, home, capsys):
     S.scout_cmd(t, "t", "m:models", "m :: Tokens :: what a token is", "w")
     L.record(t, "t", "m:models", "partial", quiet=True)
-    assert [c["source"] for c in B.candidates(t, "t")] == ["scout:1"]
+    assert [c["source"] for c in B.candidates(t, "t")[0]] == ["scout:1"]
     capsys.readouterr()
     run(home, "talk", "t", "m:models")
     assert "predicted branch scout:1" in capsys.readouterr().out

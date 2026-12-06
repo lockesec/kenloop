@@ -80,7 +80,7 @@ def profile_updated(cfg) -> str:
     p = _profile_path(cfg)
     if not p.is_file():
         return ""
-    m = re.search(r"^Updated:\s*(\d{4}-\d{2}-\d{2})\s*$", p.read_text(encoding="utf-8"), re.M)
+    m = re.search(r"^Updated:\s*(\d{4}-\d{2}-\d{2})\s*$", H.read_text(p, "learner profile"), re.M)
     return m.group(1) if m else ""
 
 
@@ -89,7 +89,7 @@ def profile_folded(cfg):
     p = _profile_path(cfg)
     if not p.is_file():
         return None
-    m = re.search(r"^Folded:\s*(\d+)\s*$", p.read_text(encoding="utf-8"), re.M)
+    m = re.search(r"^Folded:\s*(\d+)\s*$", H.read_text(p, "learner profile"), re.M)
     return int(m.group(1)) if m else None
 
 
@@ -100,7 +100,7 @@ def _stamp_folded(cfg) -> int:
     if not p.is_file():
         raise UsageError(f"no profile yet; `{H.PROG} profile --scaffold` writes one")
     n = len(last_notes(_notes_path(cfg), None))
-    text = p.read_text(encoding="utf-8")
+    text = H.read_text(p, "learner profile")
     text = re.sub(r"^Folded:.*\n", "", text, flags=re.M)
     stamp = f"Updated: {H.today().isoformat()}\nFolded: {n}\n"
     if re.search(r"^Updated:.*$", text, re.M):
@@ -127,7 +127,7 @@ def profile(cfg, scaffold=False, folded=False) -> int:
     if not p.is_file():
         print(f"no profile yet; `{H.PROG} profile --scaffold` writes one to fill from the learner notes")
         return OK
-    print(p.read_text(encoding="utf-8"), end="")
+    print(H.read_text(p, "learner profile"), end="")
     return OK
 
 
@@ -138,6 +138,7 @@ def _notes_path(cfg, slug=None):
 def note(cfg, slug=None, text="", learner=False) -> int:
     if not text.strip():
         raise UsageError("a note needs text")
+    H.one_line(text.strip(), "a note")       # a line break would start a dated section of its own
     if learner and slug:
         raise UsageError("--learner notes are about you across topics: give no topic with it")
     if not learner:
@@ -146,7 +147,7 @@ def note(cfg, slug=None, text="", learner=False) -> int:
         L.need_topic(cfg, slug)
     p = _notes_path(cfg, None if learner else slug)
     head = "# Notes on the learner\n" if learner else f"# Tutor notes: {slug}\n"
-    body = p.read_text(encoding="utf-8") if p.exists() else head
+    body = H.read_text(p, "notes file") if p.exists() else head
     day = H.today().isoformat()
     if f"\n## {day}\n" not in body:
         body = body.rstrip("\n") + f"\n\n## {day}\n"
@@ -164,7 +165,7 @@ def last_notes(path, n=3) -> list:
     if not path.exists():
         return []
     out, day = [], ""
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in H.read_text(path, "notes file").splitlines():
         m = re.match(r"^## (\d{4}-\d{2}-\d{2})\s*$", line)
         if m:
             day = m.group(1)
@@ -184,6 +185,7 @@ def session(cfg, slug, brief=False) -> int:
     over = sum(1 for c in cons.values() if O.concept_setting(cfg, slug, c, "intent") not in ("", intent))
     print(f"  intent: {intent or 'not set'}" + (f" ({over} concept(s) differ, by line or rung)" if over else "")
           + f"; depth: {depth or 'not set'}")
+    _exam_drift(cfg, slug, conf, cons)
     fo = FO.current(cfg)
     if fo["focus"] != FO.AUTO:
         print(f"  focus: {fo['focus']}" + ("" if fo["focus"] in (slug, L.lane_of(cfg, slug)) else
@@ -233,6 +235,10 @@ def session(cfg, slug, brief=False) -> int:
         print(f"  tutor gaps here: {total}; the last {len(last)} (do not repeat them):")
         for g in last:
             print(f"    {g['date']} {GP.line(g)}")
+    from . import proposals as PR         # how well the tutor reads this learner, before it proposes again
+    said = PR.summary_line(cfg, slug)
+    if said:
+        print(f"  {said}")
     learner = last_notes(_notes_path(cfg), None)
     if _profile_path(cfg).is_file():
         day = profile_updated(cfg)
@@ -240,7 +246,7 @@ def session(cfg, slug, brief=False) -> int:
         if future:
             print(f"  learner profile: Updated {day} is later than today; read as no day, so every note shows")
             day = ""
-        body = [ln for ln in re.sub(r"<!--.*?-->", "", _profile_path(cfg).read_text(encoding="utf-8"), flags=re.S).splitlines()
+        body = [ln for ln in re.sub(r"<!--.*?-->", "", H.read_text(_profile_path(cfg), "learner profile"), flags=re.S).splitlines()
                 if ln.strip() and not ln.startswith(("# ", "Updated:", "Folded:"))]
         if brief:
             print(f"  learner profile (updated {day or 'on no stated day'}): {len(body)} line(s), "
@@ -263,7 +269,7 @@ def session(cfg, slug, brief=False) -> int:
         print("  learner notes: " + ("none yet" if not learner else f"(no profile yet: `{H.PROG} profile --scaffold`)"))
         for x in learner:
             print(f"    {x}")
-    rows, _d = L.read_log(cfg, slug)
+    rows, _d = L.history(cfg, slug)
     opened = [q for r in rows if r.get("mode") == "dialogue" for q in r.get("open", [])]
     if opened:
         print(f"  open questions: {len(opened)}; latest: {opened[-1][:100]}")
@@ -278,6 +284,27 @@ def session(cfg, slug, brief=False) -> int:
     print(f"  record: taught -> `{H.PROG} taught {slug} CONCEPT`; a graded dialogue -> "
           f"`{H.PROG} talk {slug} CONCEPT --protocol`; a note on how this learner learns -> `{H.PROG} note {slug} \"...\"`")
     return OK
+
+
+def is_cert(conf: dict) -> bool:
+    """A topic studied toward an exam: the cert outlet, or a Certification origin."""
+    return L.has_outlet(conf, "cert") or str(conf.get("origin", "")).strip().lower() == "certification"
+
+
+def _exam_drift(cfg, slug, conf, cons) -> None:
+    """A cert topic whose exam lines are set to understand (or taught at mechanism depth
+    or deeper) grades depth the exam never asks, so its record cannot say where the learner stands at
+    the exam's level. Say so, and how to split. A curiosity topic is never warned."""
+    if not is_cert(conf):
+        return
+    drift = [k for k, c in cons.items() if c.get("scope", "exam") != "depth"
+             and (O.concept_setting(cfg, slug, c, "intent") == "understand"
+                  or O.concept_setting(cfg, slug, c, "depth") in ("mechanism", "first-principles"))]
+    if drift:
+        print(f"  exam readiness NOT MEASURED: {len(drift)} exam-scope concept(s) set to understand/mechanism "
+              f"(e.g. {drift[0]}); recalls there grade depth the exam does not ask. Split: mark the depth "
+              f"on-ramps `:: scope:depth` (or `{H.PROG} move` them to their own topic) and set the exam lines "
+              f"intent pass, depth exam (`{H.PROG} settings {slug} --intent pass --depth exam`)")
 
 
 def _ideas_in_play(cfg, slug, cons, step) -> None:
@@ -303,8 +330,20 @@ def _ideas_in_play(cfg, slug, cons, step) -> None:
         under += [(ref, HT.height(cfg, *ref.split("/", 1))) for ref, _up in (g.nodes[k].elsewhere if k in g.nodes else [])]
         print(f"    {k}: {n} {label} at {d} ({why})"
               + (f"; rests on {', '.join(f'{u} ({h[0]} {h[1]})' for u, h in under)}" if under else ""))
-        if first is None:
+        if first is None and not L.taught_today(cons[k]):
             first = (k, n, label, d, under)
+    wide = sorted({p for p in (L.wide_first(cfg, slug, k) for k in play[:IN_PLAY]) if p})
+    if wide:                        # wide, then deep: a piece in play whose whole has no overview yet
+        print(f"  wide first: no overview recorded for {', '.join(wide)}; give the whole shape before its pieces "
+              f"(`{H.PROG} taught {slug} CONCEPT --overview`)")
+    today = [k for k in play if L.taught_today(cons[k])]
+    if today:                       # a teaching day reads as one: no cold recall of what was just taught
+        said = ", ".join(f"{k}; first cold recall {cons[k]['due']}" for k in today)
+        print(f"  taught today: {said}"
+              " (a quiz on it today is a repeat, no credit)")
+    if first is None:
+        print("  mode: nothing else in play here today; stop, or teach the next idea on the scale")
+        return
     k, n, label, d, under = first
     intent = O.concept_setting(cfg, slug, cons[k], "intent") or "understand"
     name, how = MOVES[(intent, n)]
@@ -315,7 +354,7 @@ def _ideas_in_play(cfg, slug, cons, step) -> None:
 
 
 def _taught(cfg, ns) -> int:
-    L.taught(cfg, ns.slug, ns.concept, ns.note, depth=ns.depth)
+    L.taught(cfg, ns.slug, ns.concept, ns.note, depth=ns.depth, overview=ns.overview)
     return L.log_verdict(cfg, ns.slug)
 
 
@@ -331,16 +370,19 @@ def commands(groups) -> None:
     a.add_argument("slug", nargs="?")
     a.add_argument("text")
     a.add_argument("--learner", action="store_true")
-    a.set_defaults(run=lambda cfg, ns: note(cfg, None if ns.learner else ns.slug, ns.text, ns.learner))
+    a.set_defaults(run=lambda cfg, ns: note(cfg, ns.slug, ns.text, ns.learner))
     a = g.add_parser("profile", help="the curated learner profile the tutor reads first (profile.md); "
                                      "--scaffold writes the template")
     a.add_argument("--scaffold", action="store_true")
     a.add_argument("--folded", action="store_true", help="the profile now holds every learner note written "
                                                          "so far: set Updated to today and count them")
     a.set_defaults(run=lambda cfg, ns: profile(cfg, ns.scaffold, ns.folded))
-    a = g.add_parser("taught", help="record that a concept was taught today (teach mode): no credit, no schedule")
+    a = g.add_parser("taught", help="record that a concept was taught today (teach mode): no credit; its first cold "
+                                        "recall is scheduled for tomorrow")
     a.add_argument("slug")
     a.add_argument("concept")
     a.add_argument("--note", default="", help="what was covered")
     a.add_argument("--depth", default="", choices=("",) + L.DEPTHS, help="how deep it was taught")
+    a.add_argument("--overview", action="store_true",
+                   help="the wide pass: the whole idea and its pieces named, before going deep into one")
     a.set_defaults(run=_taught)

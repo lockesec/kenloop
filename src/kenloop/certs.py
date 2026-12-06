@@ -15,6 +15,7 @@ import datetime as _dt
 from .core import fsrs
 from .core import home as H
 from .core import learn as L
+from .core import ledger as LG
 from .core.errors import NOT_EVALUABLE, OK, NotEvaluable, UsageError
 
 
@@ -61,7 +62,7 @@ def show_exam(cfg, slug) -> int:
         if not c.get("stability"):
             print(f"  {cid}: not studied")
             continue
-        prev = _dt.date.fromisoformat(c["due"]) - _dt.timedelta(days=c["interval"])
+        prev = fsrs.last_review(c)
         r = fsrs.retrievability(c["stability"], (ex - prev).days)
         flag = "  STRANDED (due after the exam)" if c["due"] >= ex.isoformat() else ""
         print(f"  {cid}: predicted recall at the exam {r:.2f}" + ("  LOW" if r < 0.7 else "") + flag)
@@ -82,6 +83,11 @@ def exam(cfg, slug, n=20) -> int:
               f"study it with `{H.PROG} quiz {slug}` instead")
         return NOT_EVALUABLE
     bank = L.load_bank(cfg, slug)
+    short = ""
+    if n > len(cons):
+        per = -(-n // len(cons))
+        short = (f"; {len(cons)} concept(s) for {n} question(s), so up to {per} on each: past its banked ones, "
+                 "the tutor writes each a new question (fewer with `--n`)")
     by_dom: dict = {}
     for cid, c in cons.items():
         by_dom.setdefault(c.get("domain", ""), []).append((cid, c))
@@ -101,7 +107,7 @@ def exam(cfg, slug, n=20) -> int:
             picks.append((cid, c, qs[(c.get("attempts", 0) + k) % len(qs)] if k < len(qs) else None))
     depth = len(L.load_state(cfg, slug)["concepts"]) - len(cons)
     print(f"practice exam: {slug}, {len(picks)} question(s) across {len(by_dom)} domain(s); pass at {EXAM_PASS}%"
-          + (f"; {depth} depth-scope concept(s) left out" if depth else ""))
+          + (f"; {depth} depth-scope concept(s) left out" if depth else "") + short)
     print("Ask every question unaided, grade them, give the score against the pass mark, then record each:")
     print(f"  {H.PROG} record {slug} CONCEPT ok|partial|miss --mode exam\n")
     for i, (cid, c, q) in enumerate(picks, 1):
@@ -124,7 +130,6 @@ def credential_line(title: str, on: str) -> str:
 def credential_block(slug: str, title: str, on: str) -> str:
     """The paste block, proved to read back as held (unqualified, title held) before it is returned."""
     from .career import facts as F
-    from .career.graduate import _comment_safe
     line = credential_line(title, on)
     head = (f"<!-- paste the line below under `## Held` in facts.md: `{H.PROG} cert passed {slug} --emit` "
             f"@ {H.today()}: exam passed {on} -->")
@@ -134,7 +139,7 @@ def credential_block(slug: str, title: str, on: str) -> str:
     held = [b for b in got.blocks if b.held and not b.heading]
     if (got.unclosed or F.contradiction_blocks(sheet) or len(held) != 1 or held[0].qualified
             or not F.holds(title, sheet)):
-        raise NotEvaluable(f"{slug}: the credential line for {_comment_safe(title)!r} would not read back as held; "
+        raise NotEvaluable(f"{slug}: the credential line for {H.comment_safe(title)!r} would not read back as held; "
                            "change the topic title, then run again")
     return block
 
@@ -185,8 +190,160 @@ def passed(cfg, slug, on=None, emit=False, clear=False) -> int:
     print(f"{slug}: passed {d.isoformat()} recorded; complete and off the schedule "
           f"(`{H.PROG} due {slug}` still reviews it; `{H.PROG} cert passed {slug} --clear` puts it back)")
     print(f"  {credential_line(title, d.isoformat())}")
+    cons = L.load_state(cfg, slug)["concepts"]
+    tested = [c for c in cons.values() if c.get("tested", c.get("attempts"))]
+    mastered = sum(L.badge(c) == "mastered" for c in cons.values())
+    if not cons or 2 * mastered < len(cons):
+        # the pass is the learner's word (an exam taken outside); the record is ken's. Both are shown.
+        print(f"  your record here does not show it yet: {mastered}/{len(cons)} mastered, {len(tested)} ever tested. "
+              f"The pass is recorded as you said it; the badges and `{H.PROG} lens` still read the record")
     print(f"paste `{H.PROG} cert passed {slug} --emit` under ## Held in facts.md yourself; nothing writes it for you")
     return OK
+
+
+# ---- outside assessments ------------------------------------------------------
+# A vendor's practice assessment is written by the people who write the exam, so it is the
+# second rater for the tutor's own marks. It never moves concept credit: it says whether the
+# tutor's picture of where the learner stands agrees with someone who does not share it.
+
+LEDGER = "assessments.jsonl"
+DISAGREE_POINTS = 30    # outside percent vs the record's percent; at least this far apart is named
+MIN_ATTEMPTS = 3        # fewer answers in an area than this and the record has no percent to compare
+
+
+def _check_assessment(r: dict) -> None:
+    H.iso_date(r["date"])
+    if not isinstance(r["source"], str) or not r["source"].strip():
+        raise ValueError("an assessment names no source")
+    if not r["areas"]:
+        raise ValueError("an assessment has no areas")
+    for a in r["areas"]:
+        if not a["domains"] or not all(isinstance(d, str) and d for d in a["domains"]):
+            raise ValueError("an area names no domain")
+        if not isinstance(a["score"], int) or not 0 <= a["score"] <= 100:
+            raise ValueError(f"area score {a['score']!r} is not a percent")
+    if r.get("overall") is not None and not isinstance(r["overall"], int):
+        raise ValueError("overall is not a whole number")
+    if r.get("note") is not None and not isinstance(r["note"], str):
+        raise ValueError("note is not text")
+
+
+def _parse_area(spec: str, domains: set) -> dict:
+    """DOMAIN[,DOMAIN...]=PERCENT. One vendor area may cover several syllabus domains."""
+    if spec.count("=") > 1:
+        raise UsageError(f"--area {spec!r}: one --area per vendor area (--area a=90 --area b=85); a comma joins "
+                         "domains that share one score (--area a,b=90)")
+    left, eq, right = spec.rpartition("=")
+    if not eq or not left.strip():
+        raise UsageError(f"--area {spec!r}: write DOMAIN=PERCENT (domains comma-separated)")
+    try:
+        score = int(right.strip().rstrip("%"))
+    except ValueError as e:
+        raise UsageError(f"--area {spec!r}: {right!r} is not a whole percent") from e
+    if not 0 <= score <= 100:
+        raise UsageError(f"--area {spec!r}: {score} is not 0-100")
+    names = [d.strip() for d in left.split(",") if d.strip()]
+    unknown = [d for d in names if d not in domains]
+    if unknown:
+        raise UsageError(f"--area {spec!r}: no such domain {', '.join(unknown)} (the topic's domains: "
+                         f"{', '.join(sorted(domains))})")
+    return {"domains": names, "score": score}
+
+
+def _assessment(cfg, ns) -> int:
+    if ns.area or ns.source:
+        return record_assessment(cfg, ns.slug, ns.source, ns.area, ns.on, ns.overall, ns.note)
+    orphan = [f for f, v in (("--overall", ns.overall), ("--on", ns.on), ("--note", ns.note)) if v is not None]
+    if orphan:
+        raise UsageError(f"{', '.join(orphan)} describe(s) an assessment being recorded: give --source and --area too "
+                         "(with none of them, this shows the assessments)")
+    return show_assessments(cfg, ns.slug)
+
+
+def record_assessment(cfg, slug, source, areas, on=None, overall=None, note=None) -> int:
+    L.need_topic(cfg, slug)
+    if not (source or "").strip() or not areas:
+        raise UsageError("recording an assessment needs --source and at least one --area DOMAIN=PERCENT")
+    cons = L.load_state(cfg, slug)["concepts"]
+    domains = {c.get("domain", "") for c in cons.values() if c.get("scope", "exam") == "exam"} - {""}
+    if not domains:
+        raise NotEvaluable(f"{slug} has no exam-scope concepts: an assessment has nothing to map onto")
+    try:
+        day = H.iso_date(on) if on else H.today()
+    except ValueError as e:
+        raise UsageError(f"--on {on!r} is not YYYY-MM-DD") from e
+    if day > H.today():
+        raise UsageError(f"--on {on} is in the future")
+    if overall is not None and not 0 <= overall <= 100:
+        raise UsageError(f"--overall {overall} is not 0-100")
+    parsed = [_parse_area(a, domains) for a in areas]
+    row = {"date": day.isoformat(), "source": source.strip(), "areas": parsed,
+           **({"overall": overall} if overall is not None else {}),
+           **({"note": note.strip()} if (note or "").strip() else {})}
+    LG.append(L.tdir(cfg, slug) / LEDGER, row, _check_assessment)
+    print(f"{slug}: assessment from {row['source']} on {row['date']} recorded ({len(parsed)} area(s)); "
+          "it never moves credit")
+    return show_assessments(cfg, slug)
+
+
+def _exam_answers(cfg, slug) -> tuple:
+    """({concept: (answers, right)}, log problems): the answers given as an exam would take them, the
+    record's side of the comparison. Only a fresh look counts: a same-day repeat, a hint or a lookup,
+    a read-through (learn), a dialogue, teaching and predictions are left out; a right guess counts as
+    right, as it would on the exam (repeats and hinted answers raised the record)."""
+    rows, problems = L.history(cfg, slug)
+    rows = sorted(rows, key=lambda r: r["date"])
+    out: dict = {}
+    for r, rep in zip(rows, L.repeats(rows)):
+        f = L.facets(r)
+        if rep or f["assisted"] or f["massed"] or f["dialogue"] or f["taught"] or f["predicted"]:
+            continue
+        n, right = out.get(r["concept"], (0, 0))
+        out[r["concept"]] = (n + 1, right + f["ok"])
+    return out, problems
+
+
+def show_assessments(cfg, slug) -> int:
+    """The latest outside score per domain beside what the study record says about it."""
+    L.need_topic(cfg, slug)
+    rows, problems = LG.read(L.tdir(cfg, slug) / LEDGER, _check_assessment)
+    for p in problems:
+        print(f"NOT EVALUABLE row: {p}")
+    if not rows:
+        print(f"{slug}: no outside assessment recorded (`{H.PROG} cert assessment {slug} --source ... "
+              f"--area DOMAIN=PERCENT`)")
+        return NOT_EVALUABLE if problems else OK
+    last = rows[-1]
+    print(f"{slug}: outside assessment {last['source']} on {last['date']}"
+          + (f", overall {last['overall']}%" if last.get("overall") is not None else "")
+          + (f" ({len(rows)} on record)" if len(rows) > 1 else ""))
+    if last.get("note"):
+        print(f"  note: {last['note']}")
+    cons = {k: c for k, c in L.load_state(cfg, slug)["concepts"].items() if c.get("scope", "exam") == "exam"}
+    answers, damaged = _exam_answers(cfg, slug)
+    if damaged:
+        print(f"  the study log has {len(damaged)} damaged line(s): the record is read without them "
+              f"(`{H.PROG} doctor`)")
+    newer = len(L.newer_rows(cfg, slug))
+    if newer:
+        print(f"  {newer} log row(s) a newer ken wrote are not counted in the record: upgrade ken to read them")
+    print(f"  {'AREA':<40} {'OUTSIDE':<8} {'RECORD':<25} VERDICT")
+    for a in last["areas"]:
+        mine = [k for k, c in cons.items() if c.get("domain") in a["domains"]]
+        att = sum(answers.get(k, (0, 0))[0] for k in mine)
+        right = sum(answers.get(k, (0, 0))[1] for k in mine)
+        touched = sum(1 for k in mine if answers.get(k, (0, 0))[0])
+        if att < MIN_ATTEMPTS:
+            rec, verdict = f"{touched}/{len(mine)} touched, {att} ans", "UNMEASURED by the record"
+        else:
+            pct = round(100 * right / att)
+            rec = f"{pct}% of {att} ({touched}/{len(mine)})"
+            verdict = (("DISAGREE: outside higher" if a["score"] > pct else "DISAGREE: outside lower")
+                       if abs(a["score"] - pct) >= DISAGREE_POINTS else "agree")
+        print(f"  {','.join(a['domains']):<40} {str(a['score']) + '%':<8} {rec:<25} {verdict}")
+    print("  the outside score is the second rater: where they disagree, trust neither until a "
+          "practice exam at exam level settles it")
+    return NOT_EVALUABLE if problems else L.log_verdict(cfg, slug)
 
 
 def commands(groups) -> None:
@@ -203,6 +360,15 @@ def commands(groups) -> None:
     a.add_argument("--emit", action="store_true", help="print a block to paste into facts.md")
     a.add_argument("--clear", action="store_true", help="forget the pass: the topic goes back on the schedule")
     a.set_defaults(run=lambda cfg, ns: passed(cfg, ns.slug, ns.on, ns.emit, ns.clear))
+    a = cs.add_parser("assessment", help="record or show an outside (vendor) practice assessment, per area")
+    a.add_argument("slug")
+    a.add_argument("--source", help="who wrote it, e.g. 'Microsoft Practice Assessment'")
+    a.add_argument("--area", action="append", default=[],
+                   help="DOMAIN[,DOMAIN]=PERCENT, once per area the assessment scored")
+    a.add_argument("--overall", type=int, help="the overall percent, if it gave one")
+    a.add_argument("--on", help="the day you took it, YYYY-MM-DD (default today)")
+    a.add_argument("--note", help="how far to trust it, e.g. 'several answers guessed from context'")
+    a.set_defaults(run=_assessment)
     a = cs.add_parser("exam-date", help="show, set or clear a topic's exam date")
     a.add_argument("slug")
     g = a.add_mutually_exclusive_group()

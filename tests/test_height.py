@@ -61,8 +61,40 @@ def twins(cfg, home):
     return cfg
 
 
-def test_one_idea_one_height_across_twins_and_no_credit_moves(twins, monkeypatch):
+def _levels_and_link(cfg, home, confirm=True):
+    from conftest import run
+    run(home, "settings", "crypto", "--level", "landscape")
+    run(home, "settings", "sec", "--level", "beginner")
+    run(home, "link", "crypto/sym:symmetric", "sec/g:1-dot-4-symmetric", "--why", "w",
+        *(() if confirm else ("--by", "tutor")))
+
+
+def test_a_shared_same_key_alone_pools_nothing(twins, monkeypatch):
     monkeypatch.setenv("KENLOOP_TODAY", "2030-03-01")
     L.record(twins, "sec", "g:1-dot-4-symmetric", "ok", quiet=True)
-    assert HT.height(twins, "crypto", "sym:symmetric")[:2] == (2, "held")
-    assert not L.load_state(twins, "crypto")["concepts"]["sym:symmetric"].get("streak")
+    assert HT.height(twins, "crypto", "sym:symmetric")[0] == 0
+
+
+def test_a_holders_recall_covers_the_slice_below_and_moves_no_credit(twins, home, monkeypatch):
+    import kenloop.links  # noqa: F401  (registers the cover seam, as `ken` does)
+    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-01")
+    _levels_and_link(twins, home)
+    L.record(twins, "crypto", "sym:symmetric", "ok", quiet=True)
+    assert HT.height(twins, "sec", "g:1-dot-4-symmetric")[:2] == (2, "held")
+    assert not L.load_state(twins, "sec")["concepts"]["g:1-dot-4-symmetric"].get("streak")
+
+
+def test_a_slices_recall_never_raises_the_holder(twins, home, monkeypatch):
+    import kenloop.links  # noqa: F401
+    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-01")
+    _levels_and_link(twins, home)
+    L.record(twins, "sec", "g:1-dot-4-symmetric", "ok", quiet=True)
+    assert HT.height(twins, "crypto", "sym:symmetric")[0] == 0
+
+
+def test_a_proposed_link_covers_nothing(twins, home, monkeypatch):
+    import kenloop.links  # noqa: F401
+    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-01")
+    _levels_and_link(twins, home, confirm=False)
+    L.record(twins, "crypto", "sym:symmetric", "ok", quiet=True)
+    assert HT.height(twins, "sec", "g:1-dot-4-symmetric")[0] == 0

@@ -21,6 +21,7 @@ from ..core.errors import (
 )
 from . import ats
 from . import demand as DM
+from . import digest as D
 from . import facts as F
 from . import roles as R
 from . import sources as S
@@ -130,6 +131,57 @@ def jd_sha(text: str) -> str:
     import hashlib
     lines = (re.sub(r"[ \t\u00a0\u2007\u202f]+", " ", ln).strip() for ln in (text or "").splitlines())
     return hashlib.sha256("\n".join(ln for ln in lines if ln).encode("utf-8")).hexdigest()[:16]
+
+
+def _stored_jd_sha(cfg, slug):
+    jd_file = R.role_dir(cfg, slug) / "jd.txt"
+    text = H.read_text(jd_file, "posting") if jd_file.exists() else ""
+    return jd_sha(text) if text.strip() else None
+
+
+def _scored_on(meta):
+    """The day of the latest score: `scored_on` when the score pinned it, else the newest
+    "scored" line in the history (a score older than the pin)."""
+    if meta.get("scored_on"):
+        return meta["scored_on"]
+    for h in reversed(meta.get("history", [])):
+        m = re.match(r"(\d{4}-\d{2}-\d{2}) scored ", h)
+        if m:
+            return m.group(1)
+    return None
+
+
+def score_drift(cfg, slug, meta) -> tuple:
+    """Whether a role's fit score still describes its posting. Returns (reasons, unpinned):
+    `reasons` lists why the score is stale (the stored posting text is not the text that was
+    scored, or the board reported a changed posting after the score); `unpinned` is set when the
+    score predates pinning, so whether the posting moved under it cannot be told. A role with no
+    score has nothing to drift: ([], None).
+
+    Why (2026-11-20): a role scored 4.7 as "Vulnerability Management Analyst" was rewritten as
+    "Threat Exposure Analyst" with AWS and data science required, its stored text replaced, and
+    it was built and sent on the old score."""
+    if meta.get("fit_score") is None:
+        return [], None
+    reasons = []
+    on = _scored_on(meta)
+    pinned = meta.get("scored_jd_sha")
+    now = _stored_jd_sha(cfg, slug)
+    if pinned and now and pinned != now:
+        reasons.append(f"the stored posting text is not the text scored on {on or 'an unknown day'}")
+    changed = meta.get("board_changed")
+    if changed and (on is None or changed >= on):
+        reasons.append(f"the board reported a changed posting on {changed}"
+                       + (f", on or after the score on {on}" if on else ""))
+    unpinned = None
+    if not pinned and not reasons:
+        unpinned = (f"scored {on or 'on an unknown day'} before scores pinned the posting text: "
+                    "whether the posting changed since cannot be told; re-read it, then re-score")
+    return reasons, unpinned
+
+
+def rescore_hint(slug) -> str:
+    return f"re-read the posting, then `{H.PROG} jobs score {slug} --fit N` to re-pin it"
 
 
 def _dupe_key(cfg, org: str, title: str, location: str) -> tuple:
@@ -268,7 +320,7 @@ def discover(cfg, board=None, org=None, all_targets=False, keyword=None, do_inta
             if do_intake and not known:
                 slug = R.role_slug(p["org"], p["title"])
                 if (cfg.roles / slug / "meta.json").exists() and p["ext_id"]:
-                    slug = R.slugify(f"{slug}-{p['ext_id']}")   # same title, different posting
+                    slug = R.role_slug(p["org"], p["title"], p["ext_id"])   # same title, different posting
                 try:
                     _date(p.get("deadline", ""), "the posting's deadline field")
                     slug, created = intake(cfg, p["org"], p["title"], slug=slug, jd=p["jd"], url=p["url"],
@@ -332,44 +384,66 @@ def reconcile(cfg, board=None, org=None, all_targets=True) -> int:
     """Mark roles whose posting has vanished from a board that answered.
     Absence proves nothing unless the board was reachable AND non-empty; a
     role from an untracked board or a manual intake is skipped. Status never
-    changes: what a vanished posting means is your call."""
+    changes: what a vanished posting means is your call.
+
+    A role is placed on a board by its own board/org when it has them, else by company, the way
+    the digest matches a tracked role (a hand intake or an older record has no org). Every active
+    role gets a stated outcome: checked, on a board that did not answer, or not checkable and why."""
     targets = cfg.targets if (all_targets or not (board and org)) else [{"board": board, "org": org}]
     if not targets:
         raise NotEvaluable("no targets to reconcile against: nothing was checked")
     live: dict = {}
+    unread: set = set()
     inconclusive = []
     for t in targets:
         res = S.fetch(t["board"], t["org"], cfg)       # never keyword-filtered
         if res.status == "ok" and not res.complete:
             # a partial listing (Workday pages by relevance) cannot show that a posting closed
             inconclusive.append(f"{t['board']}:{t['org']} (partial: {len(res.postings)} of {res.total} listed)")
+            unread.add((t["board"], t["org"]))
         elif res.status == "ok":
             live[(t["board"], t["org"])] = {p["ext_id"] for p in res.postings if p["ext_id"]}
         else:
             inconclusive.append(f"{t['board']}:{t['org']} ({res.status}{': ' + res.error if res.error else ''})")
-    gone, checked = [], 0
+            unread.add((t["board"], t["org"]))
+    gone, checked, active, on_unread, unplaced = [], 0, 0, 0, []
     scanned, damaged = R.scan(cfg)
     for p in damaged:
         print(f"DAMAGED {p}: not checked")
     for slug, meta in scanned:
+        if meta.get("status") not in R.RECONCILE_ACTIVE or meta.get("posting_gone"):
+            continue
+        active += 1
+        if not meta.get("job_id"):
+            unplaced.append((slug, "no job id on the record"))
+            continue
         key = (meta.get("board"), meta.get("org"))
-        if (meta.get("status") not in R.RECONCILE_ACTIVE or not meta.get("job_id")
-                or meta.get("posting_gone") or key not in live):
+        keys = [key] if key in live or key in unread else \
+            [k for k in (*live, *unread) if D._same_org(meta, {"org": k[1]})]
+        if not keys:
+            unplaced.append((slug, f"{meta.get('company') or '?'} is on no [sources] board"))
+            continue
+        if any(k in unread for k in keys):
+            on_unread += 1                              # absence on a board we could not read proves nothing
             continue
         checked += 1
-        if meta["job_id"] not in live[key]:
+        if not any(D._id_match(meta["job_id"], e) for k in keys for e in live[k]):
             meta["posting_gone"] = H.today().isoformat()
-            R.history(meta, f"posting no longer listed on {key[0]}:{key[1]}")
+            R.history(meta, "posting no longer listed on " + ", ".join(f"{b}:{o}" for b, o in keys))
             R.save(cfg, slug, meta)
             gone.append(slug)
     for s in gone:
         print(f"GONE    {s}  (status unchanged; decide with `{H.PROG} jobs status`)")
-    if not gone and live:
-        print(f"checked {checked} tracked active role(s) on {len(live)} reachable board(s): none vanished"
-              + (f"; {len(damaged)} damaged role file(s) not checked" if damaged else ""))
+    print(f"checked {checked} of {active} active role(s) on {len(live)} reachable board(s): "
+          + (f"{len(gone)} vanished" if gone else "none vanished" if checked else "nothing could be checked")
+          + (f"; {on_unread} on a board that did not answer" if on_unread else "")
+          + (f"; {len(damaged)} damaged role file(s) not checked" if damaged else ""))
+    for s, why in unplaced:
+        print(f"NOT CHECKED {s}: {why}")
     for i in inconclusive:
         print(f"INCONCLUSIVE {i}: marks nothing")
-    return NOT_EVALUABLE if inconclusive or damaged else OK      # a partial check is not a clean one
+    # a partial check is not a clean one, and neither is a run that could check none of its roles
+    return NOT_EVALUABLE if inconclusive or damaged or (active and not checked) else OK
 
 
 # --- score / check / tailor / status ----------------------------------------
@@ -389,8 +463,19 @@ def suggest_fit(cfg, cov) -> tuple:
     where = cov.get("term_sections") or {}
 
     def share(kind):
+        """(held, asked) counting requirements, not words: alternatives the posting offers in one
+        list ("GCP and/or AWS") are one requirement, met when any of them is held."""
         ts = [t for t in terms if where.get(t) == kind]
-        return (sum(1 for t in ts if t in held), len(ts))
+        rest, units = set(ts), []
+        for g in cov.get("or_groups") or []:
+            alt = [t for t in g["terms"] if t in rest]
+            if len(alt) >= 2:
+                units.append(any(t in held for t in alt))
+                rest -= set(alt)
+                lists.append(" or ".join(alt))
+        units += [t in held for t in ts if t in rest]
+        return (sum(units), len(units))
+    lists = []
     if (cov.get("sections") or {}).get("found"):
         (rh, rn), (ph, pn) = share("required"), share("preferred")
         if rn and pn:
@@ -413,10 +498,19 @@ def suggest_fit(cfg, cov) -> tuple:
     except (TypeError, ValueError):
         mine = None
     asks = [y["min"] for y in cov.get("years") or [] if y.get("kind") == "required"]
+    if mine is None and asks:
+        why += f" (asks {max(asks)}+ years: NOT judged, [profile] years is not set)"
     if mine is not None and asks and max(asks) > mine:
         fit -= FIT_YEARS_PENALTY
         why += f" -0.5 (asks {max(asks)}+ years, [profile] years = {cfg.profile['years']})"
     fit = min(5.0, max(1.0, round(fit * 2) / 2))
+    if lists:
+        why += f" (one each: {'; '.join(dict.fromkeys(lists))})"
+    un = cov.get("unread") or {}
+    gap = len(un.get("unread") or [])
+    if gap:        # a requirement no term names is not scored: say so beside the number, never silently
+        why += (f"; {gap} of {un.get('lines')} requirement line(s) name no known term and are NOT scored "
+                f"(read them: `{H.PROG} jobs check`)")
     return fit, f"{why} = {fit}"
 
 
@@ -431,7 +525,13 @@ def _fresh_coverage(cfg, slug, verb):
     return cov
 
 
-def score(cfg, slug, fit=None, note="") -> int:
+def split_gaps(text) -> list:
+    """"KQL, ZTNA (Zscaler, Cloudflare)" -> ["KQL", "ZTNA (Zscaler, Cloudflare)"]: commas inside
+    parentheses do not split."""
+    return [g.strip() for g in re.split(r",(?![^()]*\))", text or "") if g.strip()]
+
+
+def score(cfg, slug, fit=None, note="", years=False, gaps="") -> int:
     meta = R.load(cfg, slug)
     source = "you"
     if fit is None:
@@ -450,15 +550,55 @@ def score(cfg, slug, fit=None, note="") -> int:
             source = "suggested"
     if fit != fit or not 1.0 <= fit <= 5.0:
         raise UsageError(f"--fit {fit} is outside 1-5")
+    gl = split_gaps(gaps)
+    below = round(float(fit), 2) < cfg.bar
+    if cfg.drop and below and not (years or gl):
+        raise UsageError(f"{slug}: {fit} is under the bar {cfg.bar}, which drops the role ([next] drop); say why "
+                         "with --years (experience length) and/or --gaps \"KQL, macOS\"")
+    if (years or gl) and not below:
+        raise UsageError(f"{slug}: --years and --gaps record why a role is dropped; {fit} is not under the bar {cfg.bar}")
     meta["fit_score"] = round(float(fit), 2)
     meta["fit_source"] = source
-    if meta.get("status") in ("found", "", None):
-        meta["status"] = "scored"
-    R.history(meta, f"scored {meta['fit_score']}/5" + (f" — {note}" if note else ""))
+    meta["scored_on"] = H.today().isoformat()
+    pin = _stored_jd_sha(cfg, slug)          # the posting this score describes (see score_drift)
+    if pin:
+        meta["scored_jd_sha"] = pin
+    else:
+        meta.pop("scored_jd_sha", None)
+    if cfg.drop and below:
+        why = (["experience length"] if years else []) + gl
+        meta["drop"] = {"date": H.today().isoformat(), "years": bool(years), "gaps": gl}
+        meta["status"] = "passed"
+        R.history(meta, f"scored {meta['fit_score']}/5 — DROPPED (< {cfg.bar}): {', '.join(why)}"
+                  + (f" — {note}" if note else ""))
+    else:
+        dropped = meta.pop("drop", None)
+        if meta.get("status") in ("found", "", None) or (dropped and meta.get("status") == "passed"):
+            meta["status"] = "scored"                      # re-scored above the bar: back in play
+        R.history(meta, f"scored {meta['fit_score']}/5" + (f" — {note}" if note else ""))
     R.save(cfg, slug, meta)
-    side = "at or above" if fit >= cfg.bar else "below"
-    print(f"{slug}: fit {meta['fit_score']} ({side} the bar {cfg.bar})")
+    side = "below" if below else "at or above"       # the same rounded fit the drop decision read
+    print(f"{slug}: fit {meta['fit_score']} ({side} the bar {cfg.bar})"
+          + (f" — DROPPED: {', '.join(why)}" if cfg.drop and below else ""))
     return OK
+
+
+def drop_lines(cfg) -> list:
+    """Why roles were dropped: each missing skill with the companies it cost, then experience length."""
+    roles = [(s, m) for s, m in R.scan(cfg)[0] if isinstance(m.get("drop"), dict)]
+    if not roles:
+        return []
+    by: dict = {}
+    for _s, m in roles:
+        for g in m["drop"].get("gaps") or []:
+            by.setdefault(g, []).append(str(m.get("company", "")))
+    out = [f"## Why roles were dropped (scored under the bar) — {len(roles)} role(s)", ""]
+    out += [f"- {g}: {len(cs)} role(s) ({', '.join(sorted(set(cs)))})"
+            for g, cs in sorted(by.items(), key=lambda x: (-len(x[1]), x[0].lower()))]
+    yrs = sorted({str(m.get("company", "")) for _s, m in roles if m["drop"].get("years")})
+    if yrs:
+        out.append(f"- experience length: {len(yrs)} role(s) ({', '.join(yrs)}); not a study gap")
+    return out + [""]
 
 
 def user_path(cfg, arg):
@@ -523,6 +663,11 @@ def coverage_inputs(cfg, slug, resume_path) -> str:
         h.update(b"<pack missing>")
     if cfg.user_lexicon:
         paths.append(cfg.home / cfg.user_lexicon)
+    if H.Path(resume_path).suffix == ".tex":
+        try:
+            paths += ats.expand_tex(H.Path(resume_path))[1]       # editing a section makes the report stale
+        except (OSError, UnicodeDecodeError):
+            h.update(b"<inputs unreadable>")
     for p in paths:
         h.update(str(H.Path(p).resolve()).encode())
         try:
@@ -533,9 +678,40 @@ def coverage_inputs(cfg, slug, resume_path) -> str:
 
 
 def coverage_stale(cfg, slug, cov) -> bool:
+    """Stale when an input changed, or when the role names a resume other than the one measured
+    (a role tailored after its first check was scored against the base resume)."""
     rp = H.Path(cov.get("resume", ""))
     rp = rp if rp.is_absolute() else cfg.home / rp
+    meta = R.load(cfg, slug)
+    named = None
+    if meta.get("resume"):        # only a resume the ROLE names; a one-off --resume check stays fresh
+        try:
+            named = resolve_resume(cfg, meta)
+        except NotEvaluable:
+            named = None
+    if named is not None and H.Path(named).resolve() != rp.resolve():
+        return True
     return cov.get("inputs") != coverage_inputs(cfg, slug, rp)
+
+
+_ORG_SUFFIXES = ("security", "technologies", "technology", "labs", "software", "systems", "inc",
+                 "group", "solutions", "cyber", "networks", "corp", "hq")
+
+
+def company_names(meta) -> set:
+    """The company's names as a posting writes them: the meta names, and a board slug with its
+    generic tail cut ("guidepointsecurity" -> "guidepoint"), so the company is never a skill gap."""
+    out = set()
+    for n in (meta.get("company", ""), meta.get("org", "")):
+        n = (n or "").strip()
+        if not n:
+            continue
+        out.add(n)
+        low = n.lower()
+        for s in _ORG_SUFFIXES:
+            if low.endswith(s) and len(low) - len(s) >= 3 and " " not in low:
+                out.add(low[:-len(s)])
+    return out
 
 
 def check(cfg, slug, resume=None) -> int:
@@ -554,7 +730,7 @@ def check(cfg, slug, resume=None) -> int:
     if not facts.strip():
         raise NotEvaluable(f"facts sheet {cfg.facts} is missing or empty: held-or-not cannot be judged, so "
                            "coverage would read every term as a gap (write facts.md with a ## Held section)")
-    jd_text, resume_body = ats.strip_html(jd, structure=True), ats.resume_text(rp)
+    jd_text, resume_body = jd, ats.resume_text(rp)     # jd.txt was stripped once, at intake
     lw = lex.words()
     if not ats.extract(resume_body, lex) and not F.disguised(resume_body, lw):
         raise NotEvaluable(f"no lexicon terms found in the resume {rp.name} ({len(resume_body.split())} word(s)): "
@@ -564,7 +740,7 @@ def check(cfg, slug, resume=None) -> int:
     org = meta.get("org") or meta.get("company") or ""
     tmpl = O.template_keys(cfg, org)
     rep = ats.coverage(jd_text, resume_body, facts, cfg, lex,
-                       excluded={meta.get("company", ""), meta.get("org", "")}, template=tmpl)
+                       excluded=company_names(meta), template=tmpl)
     try:
         rel = str(rp.relative_to(cfg.home.resolve()))
     except ValueError:
@@ -716,11 +892,9 @@ def _evidence(term: str, facts: str, lex) -> list:
     return out
 
 
-def brief(cfg, slug) -> int:
-    """A Markdown bundle for writing the tailored resume and cover letter: the posting typed,
-    what you hold (with the facts.md line that proves each), what not to claim, and the
-    company's own text. Needs a fresh `jobs check`."""
-    from . import orgs as O
+def role_view(cfg, slug) -> dict:
+    """What brief, prep, research and email read about one role: its record, a FRESH coverage report
+    (NOT EVALUABLE when absent or stale), the posting's terms, which are held, and the posting's parts."""
     meta = R.load(cfg, slug)
     cov = load_coverage(cfg, slug)
     if cov is None:
@@ -729,14 +903,31 @@ def brief(cfg, slug) -> int:
         raise NotEvaluable(f"{slug}: coverage is stale (the posting, resume, facts, config or a lexicon changed "
                            f"since it was computed): run `{H.PROG} jobs check {slug}` first")
     facts, lex = F.read(cfg), ats.load_lexicon(cfg)
-    where = cov.get("term_sections") or {}
     terms = list(cov["present"]) + [e["term"] for e in cov["equiv"]] + [m["term"] for m in cov["missing"]]
-    held = {t.lower() for t in terms if ats.claimable(t, facts, cfg, lex)}
-    parts = cov.get("parts") or {}
-    company, role = str(meta.get("company", "")).strip(), str(meta.get("role", "")).strip()
+    return {"meta": meta, "cov": cov, "facts": facts, "lex": lex, "where": cov.get("term_sections") or {},
+            "terms": terms, "held": {t.lower() for t in terms if ats.claimable(t, facts, cfg, lex)},
+            "parts": cov.get("parts") or {}, "company": str(meta.get("company", "")).strip(),
+            "role": str(meta.get("role", "")).strip()}
+
+
+def brief(cfg, slug) -> int:
+    """A Markdown bundle for writing the tailored resume and cover letter: the posting typed,
+    what you hold (with the facts.md line that proves each), what not to claim, and the
+    company's own text. Needs a fresh `jobs check`."""
+    from . import orgs as O
+    v = role_view(cfg, slug)
+    meta, cov, facts, lex, where, terms, held, parts, company, role = (
+        v["meta"], v["cov"], v["facts"], v["lex"], v["where"], v["terms"], v["held"], v["parts"], v["company"], v["role"])
     out = [f"# Brief: {company} — {role}", "",
            f"{H.NAME} wrote this from the posting, your facts.md and `jobs check` "
-           f"(coverage {cov['covered']}/{cov['denom']}). It holds no model output.", "", BRIEF_RULES,
+           f"(coverage {cov['covered']}/{cov['denom']}). It holds no model output.", ""]
+    reasons, unpinned = score_drift(cfg, slug, meta)
+    if reasons:
+        out += [f"> **RE-SCORE FIRST:** {'; '.join(reasons)}. The fit score may describe a different "
+                f"job: {rescore_hint(slug)}.", ""]
+    elif unpinned:
+        out += [f"> **Score pin NOT EVALUABLE:** {unpinned}.", ""]
+    out += [BRIEF_RULES,
            "## The role", ""]
     for kind, title in (("required", "Required"), ("preferred", "Preferred"),
                         ("responsibilities", "Responsibilities")):
@@ -861,13 +1052,32 @@ def needs_scoring(cfg, roles=None) -> list:
     return rows
 
 
+def _no_roles(cfg, roles, damaged) -> bool:
+    if roles or damaged:
+        return False
+    print(f"NOT EVALUABLE no roles tracked in {cfg.home}: `{H.PROG} jobs discover` lists postings from the boards in "
+          f"config.toml, `{H.PROG} jobs intake` adds one by hand")
+    return True
+
+
 def rank(cfg) -> int:
     roles, damaged = R.scan(cfg)
+    if _no_roles(cfg, roles, damaged):
+        return NOT_EVALUABLE
     today = H.today()
     q = needs_scoring(cfg, roles)
     print(f"## Needs scoring ({len(q)})")
     for s, m in q:
         print(f"  {s}  found {m.get('found')}")
+    active = [(s, m) for s, m in roles if m.get("status") in R.WORK_QUEUE]
+    drift = [(s, score_drift(cfg, s, m)) for s, m in active]
+    stale = [(s, r) for s, (r, _u) in drift if r]
+    print(f"## Re-score first: the posting moved under the score ({len(stale)})")
+    for s, r in stale:
+        print(f"  {s}  {'; '.join(r)}")
+    unpinned = [s for s, (_r, u) in drift if u]
+    if unpinned:
+        print(f"  ({len(unpinned)} scored role(s) predate the pin: NOT EVALUABLE for drift until re-scored)")
     sl = shortlist(cfg, roles)
     print(f"## Apply now: fit >= {cfg.bar} ({len(sl)})")
     for s, m in sl:
@@ -894,6 +1104,8 @@ def board(cfg, status_filter=None, min_fit=None) -> int:
     if min_fit is not None and not 0 <= min_fit <= 5:
         raise UsageError(f"--min-fit {min_fit} is not a number from 0 to 5")
     roles, damaged = R.scan(cfg)
+    if _no_roles(cfg, roles, damaged):
+        return NOT_EVALUABLE
     order = {s: i for i, s in enumerate(R.STATUSES)}
     rows = [(s, m) for s, m in roles if (not status_filter or m.get("status") == status_filter)
             and (min_fit is None or (m.get("fit_score") or 0) >= min_fit)]
@@ -918,6 +1130,11 @@ def show(cfg, slug) -> int:
             print(f"{k:13} {meta[k]}")
     if meta.get("outcome"):
         print(f"{'outcome':13} {meta['outcome']}")
+    reasons, unpinned = score_drift(cfg, slug, meta)
+    if reasons:
+        print(f"{'RESCORE':13} {'; '.join(reasons)}: {rescore_hint(slug)}")
+    elif unpinned:
+        print(f"{'score pin':13} NOT EVALUABLE: {unpinned}")
     for h in meta.get("history", []):
         print(f"  {h}")
     return OK
@@ -1052,6 +1269,7 @@ def upskill(cfg) -> int:
             tag = " (ignored)" if it["noise"] else ""
             lines.append(f"- {it['term']}: demand {it['demand']}, {it['count']} role(s){tag}")
         lines.append("")
+    lines += drop_lines(cfg)
     _write_text(cfg.home / "upskill.md", "\n".join(lines))
     print(f"wrote {cfg.upskill.name}: {len(data['buckets'])} bucket(s), "
           f"{len(data['quick_wins'])} quick win(s), from {data['roles_analyzed']} role(s)")

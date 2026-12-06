@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import re
 
+from .core import args as A
 from .core import home as H
 from .core import learn as L
 from .core import ledger as LG
-from .core.errors import OK, UsageError
+from .core.errors import NOT_EVALUABLE, OK, UsageError
 
 LEDGER = "sessions.jsonl"
 COUNTS = ("minutes", "chunks", "acts", "why", "what", "woven", "digressions")
@@ -52,8 +53,13 @@ def _check(row) -> None:
 
 
 def rows(cfg, topic=None) -> list:
-    out = LG.read(_path(cfg), _check)[0]
-    return [r for r in out if topic is None or r["topic"] == topic]
+    return read(cfg, topic)[0]
+
+
+def read(cfg, topic=None) -> tuple:
+    """(rows, problems): the closed sessions (of one topic), and the damaged lines left out."""
+    out, problems = LG.read(_path(cfg), _check)
+    return [r for r in out if topic is None or r["topic"] == topic], problems
 
 
 def _perceived(value):
@@ -80,6 +86,24 @@ def close(cfg, topic, three=(), fuzzy="", perceived=None, ideas=(), **counts) ->
     three = [t.strip() for t in three if t.strip()]
     if len(three) > 3:
         raise UsageError("--three takes the three things that matter, at most three")
+    if len(three) == 1 and re.search(r"\||;\s", three[0]):
+        raise UsageError(f"--three {three[0]!r} holds a separator: the flag repeats, one per thing "
+                         "(--three \"a\" --three \"b\" --three \"c\")")
+    for k in COUNTS:
+        if counts.get(k) is not None and counts[k] < 0:
+            raise UsageError(f"--{k} {counts[k]} is negative")
+    if counts.get("acts") is not None and counts.get("chunks") is not None and counts["acts"] > counts["chunks"]:
+        raise UsageError(f"--acts {counts['acts']} is more than --chunks {counts['chunks']}: an act closes a chunk, "
+                         "so there are at most as many acts as chunks")
+    today = H.today().isoformat()
+    if not (three or ids or fuzzy.strip()) and not any(r.get("date") == today for r in L.history(cfg, topic)[0]):
+        raise UsageError(f"nothing happened in {topic} today to close: no answer, teaching or dialogue was "
+                         "recorded, and no --three, --idea or --fuzzy was given")
+    empty = not (three or ids or fuzzy.strip() or perceived is not None or felt
+                 or any(counts.get(k) is not None for k in COUNTS))
+    if empty and any(r["date"] == today for r in rows(cfg, topic)):
+        raise UsageError(f"{topic} is already closed today, and this close carries nothing new: give --three, "
+                         "--fuzzy, --idea, --perceived or a count, or leave the first close as it is")
     row = {"date": H.today().isoformat(), "topic": topic, "ideas": ids, "three": three,
            "fuzzy": fuzzy.strip(), "perceived": perceived, **({"felt": felt} if felt else {}),
            **{k: counts.get(k) for k in COUNTS}}
@@ -91,14 +115,21 @@ def close(cfg, topic, three=(), fuzzy="", perceived=None, ideas=(), **counts) ->
         from . import session as SS
         SS.note(cfg, topic, f"fuzzy: {row['fuzzy']}")
     print(f"then the tutor's review: `{H.PROG} gaps {topic} --review`")
+    from . import notes as N                # the lesson's notes join the one page to read them from
+    why = N.rebuild_quietly(cfg)
+    print(why or f"notes page refreshed: {(cfg.home / N.SITE / 'index.html').resolve().as_uri()}")
+    print(f"printout: `{H.PROG} print {topic} --scaffold session` fills its ideas, close and next opener from this")
     return OK
 
 
 def show(cfg, topic=None, n=10) -> int:
-    rs = rows(cfg, topic)
+    rs, problems = read(cfg, topic)
+    for p in problems:      # a damaged line is named, and the totals below are read without it
+        print(f"NOT EVALUABLE row: {LEDGER}: {p}")
+    code = NOT_EVALUABLE if problems else OK
     if not rs:
         print(f"no sessions closed yet{' in ' + topic if topic else ''} (`{H.PROG} close TOPIC ...` at the end of one)")
-        return OK
+        return code
     for r in rs[-n:]:
         acts = f"{r['acts']}/{r['chunks']} acts" if r.get("chunks") else "acts not counted"
         print(f"{r['date']} {r['topic']}: {r.get('minutes') or '?'} min, {acts}, "
@@ -112,12 +143,35 @@ def show(cfg, topic=None, n=10) -> int:
         print(f"learner acts: {acts}/{chunks} chunks ({acts / chunks:.0%}) over {len(counted)} of {len(rs)} session(s) counted")
     else:
         print(f"learner acts: not counted in any of {len(rs)} session(s)")
-    return OK
+    return code
 
 
 def doctor(cfg) -> list:
     """A damaged journal line is reported, never skipped."""
     return [("NOT EVALUABLE", f"{LEDGER}: {p}") for p in LG.read(_path(cfg), _check)[1]]
+
+
+_COUNT_HELP = {"minutes": "how many minutes the session ran", "chunks": "how many teaching chunks",
+               "acts": "how many chunks ended with an act of yours", "why": "how many why/what-if questions you asked",
+               "what": "how many what-is questions you asked", "woven": "how many old ideas were woven in",
+               "digressions": "how many digressions"}
+
+
+def _count(flag):
+    """A close count is a number. Passing the questions themselves is refused with a
+    message that says what the flag counts, not argparse's bare 'invalid int value'."""
+    import argparse
+
+    def parse(v):
+        try:
+            n = int(v)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f"takes a count ({_COUNT_HELP[flag]}), not text: --{flag} 3, not --{flag} {v[:30]!r}") from None
+        if n < 0:
+            raise argparse.ArgumentTypeError(f"a count is 0 or more, not {n}")
+        return n
+    return parse
 
 
 def commands(groups) -> None:
@@ -130,12 +184,10 @@ def commands(groups) -> None:
     a.add_argument("--perceived", help="how much you feel you learned: 1-5, or in your own words")
     a.add_argument("--idea", action="append", default=[], dest="ideas", help="an idea covered (repeatable)")
     for k in COUNTS:
-        a.add_argument(f"--{k}", type=int, help={"acts": "chunks that ended with an act of yours",
-                                                 "why": "your why/what-if questions", "what": "your what-is questions",
-                                                 "woven": "old ideas woven in"}.get(k, k))
+        a.add_argument(f"--{k}", type=_count(k), metavar="N", help=f"a count: {_COUNT_HELP[k]}")
     a.set_defaults(run=lambda cfg, ns: close(cfg, ns.topic, ns.three, ns.fuzzy, ns.perceived, ns.ideas,
                                              **{k: getattr(ns, k) for k in COUNTS}))
     b = g.add_parser("sessions", help="closed study sessions and the share of chunks you closed with an act")
     b.add_argument("topic", nargs="?")
-    b.add_argument("--n", type=int, default=10)
+    b.add_argument("--n", type=A.count, default=10, help="how many of the latest to show (1 or more)")
     b.set_defaults(run=lambda cfg, ns: show(cfg, ns.topic, ns.n))

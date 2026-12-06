@@ -43,10 +43,11 @@ def dated(cfg, slug) -> dict:
     if problems:
         return {}
     now: dict = {}
-    names = L.renames(cfg, slug)
+    names, gone = L.renames(cfg, slug), L.moves(cfg, slug)
     for r in rows:
         now[L.canonical(r["concept"], names)] = (r["mark"], r["date"])
-    return {k: v for k, v in now.items() if v[0] != "clear"}
+    # a concept moved to another topic took its mark with it (integrity.move); here it is gone
+    return {k: v for k, v in now.items() if v[0] != "clear" and k not in gone}
 
 
 def current(cfg, slug) -> dict:
@@ -61,17 +62,18 @@ def overruled(cfg, slug) -> dict:
     solid = {k: v[1] for k, v in dated(cfg, slug).items() if v[0] == "solid"}
     if not solid:
         return {}
-    names = L.renames(cfg, slug)
     out: dict = {}
-    for r in L.read_log(cfg, slug)[0]:
-        cid = L.canonical(r.get("concept", ""), names)
+    rows = sorted(L.history(cfg, slug)[0], key=lambda r: r["date"])    # by day, as replay reads them
+    for r, rep in zip(rows, L.repeats(rows)):
+        cid = r.get("concept", "")
         if cid not in solid or r.get("mode") in NOT_ATTEMPTS or r["date"] < solid[cid]:
             continue
-        if r.get("result", "ok" if r.get("correct") else "miss") in ("miss", "partial"):
+        f = L.facets(r)
+        if not f["ok"]:
             out[cid] = r["date"]
-        else:
-            out.pop(cid, None)
-    return out
+        elif not (f["guess"] or f["assisted"] or (rep and not f["dialogue"])):
+            out.pop(cid, None)          # a success lifts it; a guess, a hint or a lookup, or a same-day
+    return out                          # repeat is not one (a dialogue is never a repeat)
 
 
 def mark(cfg, slug, concept, value, why="") -> int:
@@ -110,7 +112,8 @@ def stack(cfg) -> list:
     steps: list = []
     for r in LG.read(_trail_path(cfg), _check_trail)[0]:
         if r["event"] == "down":
-            steps.append({**r, "concept": L.canonical(r["concept"], L.renames(cfg, r["topic"]))})
+            topic, cid = L.locate(cfg, r["topic"], r["concept"])
+            steps.append({**r, "topic": topic, "concept": cid})
         elif steps:
             steps.pop()
     return steps
@@ -132,6 +135,10 @@ def down(cfg, slug, concept, why="") -> int:
     LG.append(_trail_path(cfg), {"date": H.today().isoformat(), "event": "down", "topic": slug, "concept": cid,
                                  "why": why}, _check_trail)
     print(f"trail: down to {slug}/{cid}; {len(stack(cfg))} step(s) deep")
+    parent = L.wide_first(cfg, slug, cid)
+    if parent:
+        print(f"wide first: {slug}/{parent} has no overview recorded; give its whole shape before going deep "
+              f"(`{H.PROG} taught {slug} {parent} --overview`)")
     return OK
 
 

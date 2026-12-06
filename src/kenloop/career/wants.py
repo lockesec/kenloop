@@ -224,6 +224,28 @@ def pay_from_text(text: str, currency: str = None):
     return out
 
 
+#: a range is read as a typo, not as pay, past either bound (annualised). Real ranges in a 2026-11-12
+#: digest ran 1.2x-2.8x top to bottom; the one that did not was "$92,000 - $11,500,000" (a posting typo).
+IMPLAUSIBLE_RATIO = 8
+IMPLAUSIBLE_TOP = 2_000_000
+
+
+def implausible(pay) -> str:
+    """Why a stated range cannot be the real pay ("" when it can): its top is many times its bottom,
+    or above any salary. Such a range is shown as posted but never passes or fails a floor."""
+    if not pay or pay.get("min") is None or not pay.get("max"):
+        return ""
+    per = PER_YEAR.get(pay.get("interval"), 1)
+    lo, hi = pay["min"] * per, pay["max"] * per
+    if lo <= 0:                       # "$0 - $500,000": a bottom of nothing is no range (it read plausible)
+        return "its bottom is 0"
+    if hi > IMPLAUSIBLE_TOP:
+        return f"its top, {_money(hi, pay.get('currency', 'USD'))} a year, is above any salary"
+    if lo > 0 and hi / lo > IMPLAUSIBLE_RATIO:
+        return f"its top is {hi / lo:.0f}x its bottom"
+    return ""
+
+
 def nonpay_only(text: str) -> list:
     """The labels of ranges found when every range in the text is a bonus, stipend, equity,
     grant or similar (so no pay is stated), else []."""
@@ -281,6 +303,38 @@ _US_CODES = ("AL AK AZ AR CA CO CT DE FL HI ID IL IN IA KS KY LA ME MD MA MI MN 
              "NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC").split()
 
 
+# State codes that are also countries' ISO codes: "Berlin, DE", "Bengaluru, IN", "Tel Aviv, IL" read as
+# Delaware, Indiana, Illinois. After a well-known city of that country the code is
+# the country; standing alone ("Remote (DE)") DE, IN and IL are read as the country (in a job posting the
+# country is the likelier reading); everything else keeps its US reading ("Remote - CA", "Austin, TX").
+_FOREIGN_CITIES = {
+    "DE": "berlin,munich,münchen,hamburg,frankfurt,cologne,köln,stuttgart,düsseldorf,leipzig,dresden,bonn",
+    "IN": "bengaluru,bangalore,hyderabad,mumbai,pune,chennai,delhi,new delhi,noida,gurgaon,gurugram,kolkata,ahmedabad",
+    "IL": "tel aviv,tel aviv-yafo,haifa,jerusalem,herzliya,petah tikva,ra'anana,beersheba",
+    "CA": "toronto,vancouver,montreal,montréal,ottawa,calgary,edmonton,waterloo,winnipeg,quebec",
+    "AR": "buenos aires,córdoba,rosario", "CO": "bogotá,bogota,medellín,medellin,cali", "MA": "casablanca,rabat",
+    "ID": "jakarta,bandung,surabaya", "MT": "valletta,sliema", "PA": "panama city", "AZ": "baku", "AL": "tirana",
+    "MD": "chisinau", "MN": "ulaanbaatar", "TN": "tunis", "NE": "niamey", "SD": "khartoum", "LA": "vientiane"}
+_COUNTRY_WHEN_ALONE = {"DE", "IN", "IL"}
+
+
+def _us_code(loc: str) -> bool:
+    """A state code ends the location or a part of it ("Austin, TX", "Remote - CA", "MA 02110"), and is
+    not a country's code in disguise (see _FOREIGN_CITIES)."""
+    pat = rf"(?:^|,|\(|-|/|\s)\s*({'|'.join(_US_CODES)})(?=\s*(?:$|[,)/;|]|\d{{5}}))"
+    for m in re.finditer(pat, loc):
+        code = m.group(1)
+        if re.match(r"\s*\d{5}", loc[m.end(1):]):
+            return True                                   # a ZIP code settles it
+        before = re.split(r"[,(/|;]|\s-\s", loc[:m.start(1)].rstrip(" ,(-/"))[-1].strip().lower()
+        if before in _FOREIGN_CITIES.get(code, "").split(","):
+            continue                                      # "Berlin, DE": Germany
+        if code in _COUNTRY_WHEN_ALONE and (not before or before in ("remote", "hybrid", "onsite", "on-site")):
+            continue                                      # "Remote (DE)": as likely the country
+        return True
+    return False
+
+
 def _us_evidence(meta: dict) -> bool:
     """True when the location says United States: US / USA / United States, a state name, or a
     state code after a comma ("Austin, TX"). Nothing else makes a bare "$" USD."""
@@ -293,7 +347,7 @@ def _us_evidence(meta: dict) -> bool:
         return True
     # a state code ends the location or a part of it ("Austin, TX", "Remote - CA", "MA 02110",
     # "OR / WA"); a capitalised word in a phrase is not one ("Hybrid OR Remote", "- IN OFFICE")
-    return bool(re.search(rf"(?:^|,|\(|-|/|\s)\s*(?:{'|'.join(_US_CODES)})(?=\s*(?:$|[,)/;|]|\d{{5}}))", loc))
+    return _us_code(loc)
 
 
 def _money(v: float, cur: str) -> str:
@@ -347,6 +401,10 @@ def evaluate(cfg, meta: dict, jd: str = "") -> list:
         elif pay["currency"] != cur:
             out.append({"filter": "pay", "verdict": "unknown", "source": pay["source"],
                         "reason": f"pay is in {pay['currency']}, the floor in {cur}; no conversion is made"})
+        elif implausible(pay):
+            out.append({"filter": "pay", "verdict": "unknown", "source": pay["source"],
+                        "reason": f"the stated range looks mistyped ({implausible(pay)}), so it is not "
+                                  f"judged against your floor ({pay['source']})"})
         else:
             per = PER_YEAR.get(pay["interval"], 1)
             top, note = pay["max"] * per, ""

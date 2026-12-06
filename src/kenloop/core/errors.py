@@ -27,3 +27,9 @@ class UsageError(KenloopError):
 
 class Drifted(KenloopError):
     code = DRIFT
+
+
+class NewerValue(ValueError):
+    """A ledger row names a value this ken does not know (a mode, question type, result...) in a
+    plain-word shape: most likely written by a newer ken. The row is kept on disk and reported, earns
+    no credit here, and does not count as damage, so an older ken never locks a home a newer one wrote."""

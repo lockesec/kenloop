@@ -276,3 +276,36 @@ def test_demo_doctor_has_no_duplicate_stale_warning(tmp_path):
     r = subprocess.run(["sh", str(ROOT / "examples" / "demo.sh")], env=env, capture_output=True, text=True)
     assert r.returncode == 0
     assert "stale" not in r.stderr, r.stderr
+
+
+def _broken_career(home):
+    with open(home / "config.toml", "a") as f:
+        f.write('\n[wants]\nfamilies = "notalist"\n')
+
+
+@pytest.mark.parametrize("argv", [("due",), ("next",), ("record", "t1", "net:alpha", "ok")])
+def test_a_broken_career_section_does_not_stop_a_study_verb(home, capsys, argv):
+    """A bad [wants]/[digest]/... section stopped `ken due`, `quiz` and
+    `record` with exit 2. Only the job search stops now; a study verb runs and says why."""
+    assert run(home, "plan", "t1", "--goal", "g")[0] == 0
+    (home / "topics" / "t1" / "syllabus.md").write_text("## Concepts\n- net :: Alpha :: a\n")
+    assert run(home, "sync", "t1")[0] in (0, 1)
+    _broken_career(home)
+    code, out = run(home, *argv, capsys=capsys)
+    assert code == 0 and "unknown [wants] key" in out.err and "job-search sections are not read" in out.err
+
+
+def test_a_broken_career_section_still_stops_the_job_search_and_doctor_names_it(home, capsys):
+    _broken_career(home)
+    code, out = run(home, "jobs", "board", capsys=capsys)
+    assert code == 2 and "unknown [wants] key" in out.err
+    code, out = run(home, "doctor", capsys=capsys)
+    assert code == 2 and "NOT EVALUABLE config: unknown [wants] key" in out.out and "job-search checks are skipped" in out.out
+    code, out = run(home, "next", "--all", capsys=capsys)
+    assert all(f"{r:<11} off" in out.out for r in loop.JOB_RULES)
+
+
+def test_a_toml_syntax_error_still_stops_every_verb(home, capsys):
+    (home / "config.toml").write_text("[ats\n")
+    assert run(home, "due", capsys=capsys)[0] == 2
+

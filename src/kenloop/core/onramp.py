@@ -98,7 +98,7 @@ def standing(rows: list, n: int) -> dict:
     else:
         probe = None
     return {"start": start, "carried": carried, "undecided": undecided, "feasible": feasible,
-            "probe": probe if start is not None else None, "contradiction": contradiction}
+            "probe": probe if (start is not None or undecided) else None, "contradiction": contradiction}
 
 
 def placed(cfg, slug, rows: list, n: int) -> dict:
@@ -217,11 +217,11 @@ def place(cfg, slug, rung=None, result=None, probe=None, answer=None, start=None
     loose = [cid for cid, c in cons.items() if rung_of(c, path) is None]
     if loose:
         print(f"  {len(loose)} concept(s) on no rung (their domain is not in ## Path): {', '.join(loose[:4])}")
-    if st["start"] is None:
+    if st["undecided"]:              # first: a lone partial leaves no start yet, but one question settles it
+        print(f"\n  one more question on rung {st['undecided'][0]} ({path[st['undecided'][0]]}) settles it")
+    elif st["start"] is None:
         print()
         print(PROTOCOL.format(prog=H.PROG, slug=slug))
-    elif st["undecided"]:
-        print(f"\n  one more question on rung {st['undecided'][0]} ({path[st['undecided'][0]]}) settles it")
     elif st["contradiction"]:
         hi_c, lo_m = st["contradiction"]
         print(f"\n  your answers disagree: rung {hi_c} ({path[hi_c]}) carried above rung {lo_m} ({path[lo_m]}) missed;"
@@ -252,6 +252,8 @@ def next_step(cfg, slug):
     if st["start"] is None:
         if any(_touched(c) for c in cons.values()):
             return None          # studied before the scale existed: placement is optional there
+        if st["probe"] is not None:
+            return ["place", slug], f"one more question on rung {st['probe']} settles where you start in {slug}"
         return ["place", slug], f"{slug} has a {len(path)}-rung scale and no placement yet"
     if st["probe"] is not None and not any(_touched(c) for c in cons.values()):
         # unsettled and nothing studied yet: one more answer is cheaper now than teaching the wrong rung

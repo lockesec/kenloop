@@ -24,6 +24,10 @@ data = ["sql", "postgresql"]
 def _clock(monkeypatch):
     monkeypatch.setenv("KENLOOP_TODAY", "2030-03-20")
     monkeypatch.delenv("KENLOOP_HOME", raising=False)
+    from kenloop.career import ats
+    ats._WARNED.clear()                       # warn-once is per command; each test starts fresh
+    from kenloop.core import ledger
+    ledger._NEWER_SAID.clear()
 
 
 @pytest.fixture

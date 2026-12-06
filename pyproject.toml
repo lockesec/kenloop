@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kenloop"
-version = "0.1.2"
+version = "0.2.0"
 description = "Do you ken? A study tool that grows with you: an AI assistant teaches, its memory carries context, and kenloop keeps an honest record of what you can answer on your own."
 readme = "README.md"
 license = "Apache-2.0"
@@ -35,6 +35,7 @@ Issues = "https://github.com/lockesec/kenloop/issues"
 [project.scripts]
 kenloop = "kenloop.cli:main"
 ken = "kenloop.cli:main"
+ken-mcp = "kenloop.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

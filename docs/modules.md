@@ -56,8 +56,11 @@ import the career sidecar. A module may read anything the kernel exposes.
 | `kenloop.scouts` | `ken scout`: predicted branches (scouts.jsonl), offered through the offers seam once their concept is studied, scored when decided; a doctor check for damaged lines |
 | `kenloop.journal` | `ken close`, `ken sessions`: the session journal (sessions.jsonl), never evidence |
 | `kenloop.printout` | `ken print`: a topic's reference sheet and session printouts rendered as pages, never evidence |
+| `kenloop.notes` | `ken notes`: every note a topic collected (printouts, foundations, reading, dialogues) listed, and rendered to one page `ken close` rebuilds; never evidence |
+| `kenloop.links` | `ken link`, `ken links`: how a concept in one topic relates to one in another (links.jsonl): contains (higher level over lower), related (peers), before (a sequence); proposals count for nothing until confirmed |
+| `kenloop.proposals` | `ken propose`, `ken proposals`: the tutor's proposed starts, their evidence and the learner's verdict (proposals.jsonl), never evidence |
 | `kenloop.gaps` | `ken gap`, `ken gaps`: misses the teaching caused (tutor_gaps.jsonl), never evidence about the learner |
-| `kenloop.certs` | `ken cert exam`, `passed`, `exam-date`: a cert: a topic studied toward an exam date |
+| `kenloop.certs` | `ken cert exam`, `passed`, `exam-date`, `assessment`: a cert: a topic studied toward an exam date; an outside practice assessment as the second rater (assessments.jsonl) |
 | `kenloop.career.promote` | `ken jobs promote`: an interest concept put forward as a job skill (promotions.jsonl) |
 
 `cli.py` keeps only the program's own verbs (`init`, `next`, `doctor`) and the `jobs` group; every

@@ -81,3 +81,63 @@ def test_a_number_shaped_or_blank_value_must_be_a_whole_1_to_5(t, v):
 def test_digit_like_symbols_are_words_not_a_crash(t, v):
     J.close(t, "t", three=["a"], perceived=v)
     assert J.rows(t)[0]["felt"] == v
+
+
+
+# ---- the close's flags are usage errors, never an internal error ----
+
+@pytest.fixture
+def t_topic(cfg):
+    L.plan(cfg, "t")
+    return cfg
+
+
+def test_more_acts_than_chunks_is_a_usage_error_naming_both_flags(t_topic):
+    with pytest.raises(UsageError, match="--acts 4 is more than --chunks 2"):
+        J.close(t_topic, "t", chunks=2, acts=4)
+    with pytest.raises(UsageError, match="negative"):
+        J.close(t_topic, "t", minutes=-5)
+    assert J.rows(t_topic) == []
+
+
+@pytest.mark.parametrize("three", ["a | b | c", "a|b", "first; second; third"])
+def test_one_three_holding_separators_is_refused(t_topic, three):
+    with pytest.raises(UsageError, match="the flag repeats"):
+        J.close(t_topic, "t", three=[three])
+
+
+def test_ordinary_text_and_repeated_flags_still_close(t_topic):
+    assert J.close(t_topic, "t", three=["tokens become vectors", "b"], chunks=3, acts=3) == 0
+    assert J.close(t_topic, "t", three=["ratio a:b, then b-c"]) == 0
+    assert [len(r["three"]) for r in J.rows(t_topic)] == [2, 1]
+
+
+# ---- the grader is kept on a recall row, and never decides it ----
+
+def test_a_recall_row_keeps_its_grader_and_the_given_verdict(t_topic, home):
+    (home / "topics" / "t" / "syllabus.md").write_text("# T\n\n## Concepts\n- d :: X :: y\n")
+    L.sync(t_topic, "t", quiet=True)
+    row = L.record(t_topic, "t", "d:x", "partial", grader="claude-opus-5-5", quiet=True)
+    assert row["grader"] == "claude-opus-5-5" and row["result"] == "partial"
+    assert "grader" not in L.record(t_topic, "t", "d:x", "ok", quiet=True)
+    with pytest.raises(UsageError, match="--rubric, the belief options and --open"):
+        L.record(t_topic, "t", "d:x", "ok", rubric={"chain": 2}, quiet=True)
+    assert run(home, "rebuild", "t", "--check")[0] == 0     # replay accepts the stored grader
+
+
+# ---- a close count passed as text says what it counts ----
+
+def test_a_count_flag_given_the_questions_says_it_takes_a_number(t, home, capsys):
+    code, out = run(home, "close", "t", "--three", "a", "--why", "why does attention scale?", capsys=capsys)
+    assert code != 0 and "takes a count (how many why/what-if questions you asked), not text" in out.err
+    assert J.rows(t) == []
+    assert run(home, "close", "t", "--three", "a", "--why", "2")[0] == 0
+    assert J.rows(t)[-1]["why"] == 2
+
+
+def test_the_help_says_each_count_is_how_many(home, capsys):
+    import contextlib
+    with contextlib.suppress(SystemExit):
+        run(home, "close", "--help")
+    out = capsys.readouterr().out
+    assert "--why N" in out and "how many why/what-if questions" in out

@@ -4,7 +4,8 @@ happened: ``ok`` (the board listed postings; a keyword filter may keep none of t
 ``error`` (it did not answer). An error is never an empty board, and an empty
 board is never evidence that a posting closed.
 
-Adapters: the public posting APIs of Greenhouse, Lever and Ashby, Workday's job-site search
+Adapters: the public posting APIs of Greenhouse, Lever and Ashby, Workday's job-site search,
+an iCIMS career site's own search page (HTML; postings read from their schema.org JobPosting)
 (``cxs``; ranked by relevance and paged, so a Workday listing can be PARTIAL: ``complete`` says so,
 and a partial listing is never read as a posting closing), plus
 ``fixture`` (a local JSON file, ``HOME/fixtures/<org>.json``, for tests,
@@ -53,6 +54,58 @@ class FetchResult:
     complete: bool = True             # False: the board listed only part of what it holds (Workday paging)
 
 
+class UnsafeURL(ValueError):
+    """A fetch refused before or during a redirect."""
+
+
+def _host_is_public(host: str) -> bool:
+    """Every address the name resolves to is a public one: not loopback, private, link-local, reserved,
+    multicast or unspecified (a board redirected to 127.0.0.1 was fetched)."""
+    import ipaddress
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        inner = getattr(ip, "ipv4_mapped", None) or getattr(ip, "sixtofour", None) or ip
+        if ip.version == 6 and ip in ipaddress.ip_network("64:ff9b::/96"):      # NAT64 carries an IPv4
+            inner = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+        if not (ip.is_global and inner.is_global) or ip.is_multicast or inner.is_multicast:
+            return False              # not global: also carrier-grade NAT (100.64/10, tailnets) and NAT64
+    return bool(infos)
+
+
+def check_url(url: str, host: str | None = None) -> None:
+    """Raise UnsafeURL unless `url` is https, on `host` when given (a redirect stays on its board), and
+    its host resolves to public addresses only."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or not u.hostname:
+        raise UnsafeURL(f"{url[:120]}: only https URLs are fetched")
+    if host is not None and u.hostname.lower() != host.lower():
+        raise UnsafeURL(f"redirect from {host} to {u.hostname} refused: a board's answer stays on its host")
+    if u.username or u.password:
+        raise UnsafeURL(f"{url[:120]}: credentials in a URL are refused")
+    if not _host_is_public(u.hostname):
+        raise UnsafeURL(f"{u.hostname}: resolves to a loopback, private or link-local address, or not at all")
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl, urllib.parse.urlsplit(req.full_url).hostname)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirect)
+
+
+def _open(req):
+    """urlopen with the URL checked first and every redirect checked again (https, same host, public)."""
+    check_url(req.full_url)
+    return _OPENER.open(req, timeout=TIMEOUT)
+
+
 def _get_json(url: str):
     host = urllib.parse.urlsplit(url).netloc
     wait = MIN_INTERVAL - (time.monotonic() - _last_hit.get(host, -1e9))
@@ -60,7 +113,7 @@ def _get_json(url: str):
         time.sleep(wait)
     _last_hit[host] = time.monotonic()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with _open(req) as r:
         body = r.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError(f"response larger than {MAX_BYTES} bytes")
@@ -76,7 +129,7 @@ def _post_json(url: str, payload: dict):
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
                                  headers={"User-Agent": USER_AGENT, "Accept": "application/json",
                                           "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with _open(req) as r:
         body = r.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError(f"response larger than {MAX_BYTES} bytes")
@@ -88,11 +141,19 @@ def iso_day(v) -> str | None:
     milliseconds (Lever). Anything else is None: an unparsed date is not a date."""
     if isinstance(v, bool):
         return None
+    import datetime as _dt
     if isinstance(v, (int, float)) and v > 0:
-        import datetime as _dt
-        return _dt.datetime.fromtimestamp(v / 1000, _dt.timezone.utc).date().isoformat()
+        try:                          # an epoch past year 9999 (or inf) is no date, not a crash
+            return _dt.datetime.fromtimestamp(v / 1000, _dt.timezone.utc).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
     m = re.match(r"\s*(\d{4}-\d{2}-\d{2})", str(v or ""))
-    return m.group(1) if m else None
+    if not m:
+        return None
+    try:
+        return _dt.date.fromisoformat(m.group(1)).isoformat()    # 2026-02-30 has the shape, not the day
+    except ValueError:
+        return None
 
 
 _CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
@@ -237,7 +298,11 @@ def _check_fixture_entry(name: str, n: int, j) -> None:
 WORKDAY_HOST = re.compile(r"^[a-z0-9-]{1,63}\.wd\d{1,3}\.myworkdayjobs\.com$")
 WORKDAY_SITE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 WORKDAY_PAGE = 20
-WORKDAY_MAX = 200           # postings read per search; past this the listing is partial and says so
+# postings read per search; past this the listing is partial and says so. Was 200: the 2026-11-12
+# digest read crowdstrike 200 of 382, leidos 200 of 1659, bah 200 of 2000 matches, so every posting
+# past the 10th page was never seen. Listing pages are cheap (one paced request per 20); the per-posting
+# detail is read only for titles the caller's `detail_for` accepts (the digest passes the families).
+WORKDAY_MAX = 2000
 
 
 def _workday(org, target, keyword, detail_for=None):
@@ -264,6 +329,8 @@ def _workday(org, target, keyword, detail_for=None):
             break
         for j in posts:
             ext = j.get("externalPath") or ""
+            if ext and not _workday_path_ok(ext):
+                continue              # a path that could leave the board's site is not followed or linked
             info = {}
             if ext and (detail_for is None or detail_for(j.get("title") or "")):
                 detail = _get_json(f"{cxs}{ext}")
@@ -276,8 +343,138 @@ def _workday(org, target, keyword, detail_for=None):
     return out, (total or 0)
 
 
+# /job/City/Title_R123: segments of unreserved characters and %-escapes, no //, ?, #, @. Linear: no
+# nested quantifier (the first form backtracked exponentially on a long path that did not match).
+_WORKDAY_PATH = re.compile(r"/[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%-]+)*/?")
+_DOT_SEGMENT = re.compile(r"(?:^|/)\.\.?(?:/|$)")
+
+
+def _workday_path_ok(ext) -> bool:
+    """A Workday externalPath that stays a path on the board's site: the shape above, and once its
+    %-escapes are decoded no dot segment (also `.%2e`), no encoded slash or backslash, and no second
+    layer of escapes (`%252f`)."""
+    if not isinstance(ext, str) or len(ext) > 500 or not _WORKDAY_PATH.fullmatch(ext):
+        return False
+    dec = urllib.parse.unquote(ext)
+    return not (_DOT_SEGMENT.search(dec) or "\\" in dec or "%" in dec or dec.count("/") != ext.count("/"))
+
+
+ICIMS_HOST = re.compile(r"^[a-z0-9-]{1,63}\.icims\.com$")
+ICIMS_MAX_PAGES = 50        # search pages read per keyword (20 postings each); past this the listing is partial
+_ICIMS_ANCHOR = re.compile(r"<a\s[^>]*\bhref=\"(?P<url>https://(?P<host>[a-z0-9.-]+)/jobs/(?P<id>\d+)/[^\"]*)\"[^>]*>",
+                           re.IGNORECASE)
+_ICIMS_TITLE_ATTR = re.compile(r"\btitle=\"\d+\s*-\s*(?P<t>[^\"]*)\"", re.IGNORECASE)
+_ICIMS_PAGES = re.compile(r"Page\s+(\d+)\s+of\s+(\d+)", re.IGNORECASE)
+_LD_JSON = re.compile(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL)
+
+
+def _get_text(url: str) -> str:
+    """A page's HTML, paced per host like the JSON reads."""
+    host = urllib.parse.urlsplit(url).netloc
+    wait = MIN_INTERVAL - (time.monotonic() - _last_hit.get(host, -1e9))
+    if wait > 0:
+        time.sleep(wait)
+    _last_hit[host] = time.monotonic()
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
+    with _open(req) as r:
+        body = r.read(MAX_BYTES + 1)
+    if len(body) > MAX_BYTES:
+        raise ValueError(f"response larger than {MAX_BYTES} bytes")
+    return body.decode("utf-8", "replace")
+
+
+def _drop_query(url: str, key: str) -> str:
+    """The url without `key` in its query, the other parameters kept ('?in_iframe=1&a=b' -> '?a=b')."""
+    u = urllib.parse.urlsplit(url)
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if k != key]
+    return urllib.parse.urlunsplit(u._replace(query=urllib.parse.urlencode(q)))
+
+
+def _with_query(url: str, key: str, value: str) -> str:
+    u = urllib.parse.urlsplit(url)
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if k != key] + [(key, value)]
+    return urllib.parse.urlunsplit(u._replace(query=urllib.parse.urlencode(q)))
+
+
+def icims_listing(page: str, host: str) -> tuple:
+    """([(job id, url, title)], (page, of pages) or None) from one iCIMS search page. Only links to
+    this board's own /jobs/<id>/ pages count; the title is the anchor's 'ID - Title' attribute, else
+    its <h3>."""
+    out, seen = [], set()
+    for m in _ICIMS_ANCHOR.finditer(page or ""):
+        if m.group("host").lower() != host or m.group("id") in seen:
+            continue
+        te = re.compile(r"</a\s*>", re.I).search(page, m.end())     # </A> closes an anchor too
+        tag_end = te.start() if te else -1
+        tm = _ICIMS_TITLE_ATTR.search(m.group(0))
+        title = tm.group("t") if tm else re.sub(r"<[^>]+>", " ", page[m.end():tag_end if tag_end > 0 else m.end()])
+        title = re.sub(r"\s+", " ", html.unescape(title)).replace("Job Title", "").strip()
+        if not title:
+            continue
+        seen.add(m.group("id"))
+        out.append((m.group("id"), _drop_query(html.unescape(m.group("url")), "in_iframe"), title))
+    pg = _ICIMS_PAGES.search(page or "")
+    return out, ((int(pg.group(1)), int(pg.group(2))) if pg else None)
+
+
+def job_posting_ld(page: str) -> dict:
+    """The schema.org JobPosting a posting page embeds ({} when it has none)."""
+    for block in _LD_JSON.findall(page or ""):
+        try:
+            d = json.loads(block)
+        except ValueError:
+            continue
+        for item in (d if isinstance(d, list) else [d]):
+            if isinstance(item, dict) and item.get("@type") == "JobPosting":
+                return item
+    return {}
+
+
+def _ld_location(ld: dict) -> str:
+    places = ld.get("jobLocation") or []
+    parts = []
+    for pl in (places if isinstance(places, list) else [places]):
+        a = (pl or {}).get("address") or {} if isinstance(pl, dict) else {}
+        bits = [str(a.get(k)) for k in ("addressLocality", "addressRegion", "addressCountry")
+                if a.get(k) and str(a.get(k)).upper() != "UNAVAILABLE"]
+        if bits:
+            parts.append(", ".join(bits))
+    if str(ld.get("jobLocationType") or "").upper() == "TELECOMMUTE":
+        parts.insert(0, "Remote")
+    return "; ".join(dict.fromkeys(parts))
+
+
+def _icims(org, target, keyword, detail_for=None):
+    """An iCIMS career site's own search page (HTML; iCIMS has no public posting API). Searched with
+    the keyword server side and read page by page to its 'Page X of Y'; a listing cut at
+    ICIMS_MAX_PAGES is partial. Each posting's page embeds a schema.org JobPosting (title, date posted,
+    location, description), read only for titles `detail_for` accepts, like Workday. Found in use
+    (2026-11-11): an application on an iCIMS board was found by hand, too late, because nothing watched it."""
+    host = (target or {}).get("host")
+    if not host or not ICIMS_HOST.match(host):
+        raise ValueError(f"icims:{org} needs `host` in its [sources] target (e.g. host = \"careers-acme.icims.com\")")
+    base = f"https://{host}/jobs/search?ss=1&in_iframe=1&searchKeyword={urllib.parse.quote(keyword or '')}"
+    out, n, pages = [], 0, None
+    while n < ICIMS_MAX_PAGES and (pages is None or n < pages):
+        listing, pg = icims_listing(_get_text(f"{base}&pr={n}"), host)
+        if pages is None:
+            pages = pg[1] if pg else 1
+        if not listing:
+            break
+        for job_id, url, title in listing:
+            ld = {}
+            if detail_for is None or detail_for(title):
+                ld = job_posting_ld(_get_text(_with_query(url, "in_iframe", "1")))
+            out.append(_norm("icims", org, job_id, ld.get("title") or title, _ld_location(ld), url,
+                             strip_html(ld.get("description"), structure=True),
+                             posted=iso_day(ld.get("datePosted"))))
+        n += 1
+    complete = pages is not None and n >= pages
+    return out, complete
+
+
 BOARDS = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby, "workday": _workday,
-          "fixture": _fixture}
+          "icims": _icims, "fixture": _fixture}
 
 
 def fetch(board: str, org: str, cfg, keyword: str | None = None, target: dict | None = None,
@@ -298,6 +495,12 @@ def fetch(board: str, org: str, cfg, keyword: str | None = None, target: dict | 
                 return FetchResult("empty") if not matched else FetchResult(
                     "error", error=f"workday:{org}: the search counted {matched} but listed none")
             return FetchResult("ok", postings, total=matched, complete=len(postings) >= matched)
+        if board == "icims":
+            # searched server side too; iCIMS states pages, not a count, so `complete` comes from them
+            postings, complete = fn(org, target, keyword, detail_for)
+            if not postings:
+                return FetchResult("empty")
+            return FetchResult("ok", postings, total=len(postings), complete=complete)
         postings = fn(org, cfg) if board == "fixture" else fn(org)
     except (urllib.error.URLError, OSError, ValueError, AttributeError, TypeError, UnicodeDecodeError) as e:
         return FetchResult("error", error=f"{board}:{org}: {e}")

@@ -30,7 +30,7 @@ def migrate(cfg, slug, check=False) -> int:
     return OK
 
 
-def settings(cfg, slug, intent=None, depth=None, clear=(), keep_studying=None) -> int:
+def settings(cfg, slug, intent=None, depth=None, clear=(), keep_studying=None, level=None, knowledge=None) -> int:
     L.need_topic(cfg, slug)
     conf = L.load_config(cfg, slug)
     if keep_studying is not None:
@@ -45,12 +45,13 @@ def settings(cfg, slug, intent=None, depth=None, clear=(), keep_studying=None) -
         if k not in L.CHOICES:
             raise UsageError(f"--clear takes {' or '.join(L.CHOICES)}")
         conf.pop(k, None)
-    for k, v in (("intent", intent), ("depth", depth)):
+    chosen = {"intent": intent, "depth": depth, "level": level, "knowledge": knowledge}
+    for k, v in chosen.items():
         if v is not None:
             if v not in L.CHOICES[k]:
                 raise UsageError(f"--{k} must be one of {', '.join(L.CHOICES[k])}")
             conf[k] = v
-    if intent is not None or depth is not None or clear or keep_studying is not None:
+    if any(v is not None for v in chosen.values()) or clear or keep_studying is not None:
         L.save_config(cfg, slug, conf)
     cons = L.load_state(cfg, slug)["concepts"]
     print(f"settings: {conf.get('title', slug)} ({slug})")
@@ -68,7 +69,7 @@ def settings(cfg, slug, intent=None, depth=None, clear=(), keep_studying=None) -
     start = conf.get("start")
     print(f"  start: rung {start} by choice (no placement probes)" if isinstance(start, int)
           else "  start: from placement (`place SLUG --start N` to choose)")
-    if not (intent or depth or clear) and not any(conf.get(k) for k in L.CHOICES):
+    if not (any(chosen.values()) or clear) and not any(conf.get(k) for k in L.CHOICES):
         print(f"  set with `{H.PROG} settings {slug} --intent understand|pass --depth exam|mechanism|first-principles`;"
               " one syllabus line overrides with `:: intent:pass` / `:: depth:exam`")
     return OK
@@ -101,6 +102,10 @@ def commands(groups) -> None:
     a.add_argument("slug")
     a.add_argument("--intent", choices=L.INTENTS)
     a.add_argument("--depth", choices=L.DEPTHS)
+    a.add_argument("--level", choices=L.TIERS, help="where the topic sits on its field's ladder: a cert's public "
+                                                     "tier, or landscape for a topic that covers the whole field")
+    a.add_argument("--knowledge", choices=L.KNOWLEDGE, help="what kind of knowing: concept, practical (doing it, "
+                                                             "e.g. composing a query) or mixed")
     a.add_argument("--clear", choices=tuple(L.CHOICES), action="append", default=[], help="unset one")
     a.add_argument("--migrate", action="store_true", help="rename old setting names (exam_date -> deadline, "
                                                           "passed -> complete) in this topic.json")
@@ -108,4 +113,4 @@ def commands(groups) -> None:
     a.add_argument("--keep-studying", choices=("on", "off"), help="a passed topic stays on the schedule: the exam "
                                                                     "is done, the material is not")
     a.set_defaults(run=lambda cfg, ns: migrate(cfg, ns.slug, ns.check) if ns.migrate
-                   else settings(cfg, ns.slug, ns.intent, ns.depth, ns.clear, ns.keep_studying))
+                   else settings(cfg, ns.slug, ns.intent, ns.depth, ns.clear, ns.keep_studying, ns.level, ns.knowledge))

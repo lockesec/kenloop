@@ -114,7 +114,30 @@ For quizzes, use the [tutor rules](docs/tutor-rules.md); once you have a questio
 `ken quiz black-holes --interactive` runs without an assistant. `ken brief black-holes`
 prints the instructions and format for building that bank.
 
-With Claude Code, copy the [skills/](skills/) folder's `ken-*` skills into `~/.claude/skills/`.
+Every note a tutor writes (printouts, foundations, reading notes, dialogues) is listed by `ken notes`
+and rendered to one page, `<home>/notes/index.html`, which `ken close` rebuilds after each lesson.
+
+### Use it with Claude (the tutor)
+
+The intended way to study is with an AI tutor driving `ken`. With Claude Code:
+
+```sh
+git clone https://github.com/lockesec/kenloop && cd kenloop
+pip install .                                 # puts `ken` (and `ken-mcp`) on your PATH
+ken --version                                 # check: the tutor calls this command
+mkdir -p ~/.claude/skills && cp -r skills/ken-* ~/.claude/skills/   # all eight: ken-tutor hands off to the others
+```
+
+Start Claude Code and say what you want to learn ("teach me statistics", "quiz me on my topic").
+`ken-tutor` picks it up; if it does not, type `/ken-tutor`. `/skills` lists the eight `ken-*`
+skills once they are loaded.
+
+The package also installs `ken-mcp`, a stdio MCP server with a fixed set of `ken` verbs (session, next,
+board, due, mastery, talk, notes, gaps, cert exam, doctor, the jobs board, show and check-claims; record,
+taught, note, close, gap, regrade, focus, settings, foundations and print write), enough to run a whole
+lesson: `claude mcp add kenloop -- ken-mcp`. It validates every value, never takes a path outside
+the study home or a flag from the model, and reads ken's exit codes as answers (2 is NOT EVALUABLE;
+64, a call that named an unknown topic or concept and did nothing, is flagged as an error).
 The skills, the rule documents and the demo live in the repository, not in the installed
 package, so clone it for them: `git clone https://github.com/lockesec/kenloop`.
 `ken-tutor` is the router: it starts each session with `ken session` (which shows your learner profile,
@@ -143,7 +166,7 @@ ken jobs check-claims resumes/resume.md       # check claims against facts.md
 `jobs digest` is made for a daily run and leads with what is new since yesterday. Boards,
 keyword packs and what the claim check can and cannot see: [the job search](docs/commands.md#the-job-search).
 
-**Exams.** `ken cert exam-date TOPIC --set YYYY-MM-DD` schedules reviews before an exam.
+**Exams.** `ken cert exam-date TOPIC --set YYYY-MM-DD` schedules reviews before an exam. `ken cert assessment TOPIC --source ... --area DOMAIN=PCT` keeps a vendor's practice test beside your own record, so a tutor's marks get a second rater.
 `ken cert exam TOPIC` runs a practice exam from your question bank; misses guide further study.
 After you pass, `ken settings TOPIC --keep-studying on` keeps the material on the schedule.
 

@@ -118,7 +118,7 @@ def test_board_status_is_validated(home, capsys):
     rc, out = run(home, "jobs", "board", "--status", "bogus", capsys=capsys)
     assert rc == 64 and "bogus" in out.err
     rc, out = run(home, "jobs", "board", "--status", "found", capsys=capsys)
-    assert rc == 0
+    assert rc == 2 and "no roles tracked" in out.out        # an empty job search is not a clean one
 
 
 @pytest.mark.parametrize("argv", [("quiz", "t1", "--n", "-1"), ("quiz", "t1", "--n", "0"),

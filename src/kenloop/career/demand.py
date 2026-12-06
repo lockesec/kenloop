@@ -23,6 +23,7 @@ import hashlib
 import json
 
 from ..core import home as H
+from ..core.errors import NotEvaluable
 from . import facts as F
 from . import roles as R
 
@@ -50,10 +51,23 @@ def recency(meta: dict, cfg, today) -> float:
 def inputs_digest(cfg) -> str:
     """A hash of everything demand is computed from. A stored digest that no
     longer matches means upskill.json is stale (same-day edits included)."""
+    from . import ats
     h = hashlib.sha256()
+    named = []                        # the lexicons decide what is claimable: an edit to one is an input too
+    for n in cfg.packs:
+        try:
+            named.append(ats.pack_path(cfg, n))
+        except NotEvaluable:
+            named.append(cfg.home / "lexicons" / f"{n}.toml")     # absent: hashed as absent
+    if cfg.user_lexicon:
+        named.append(cfg.home / cfg.user_lexicon)
     for p in [cfg.facts, cfg.home / "config.toml"] + sorted(cfg.roles.glob("*/meta.json")) \
-            + sorted(cfg.roles.glob("*/coverage.json")):
-        h.update(str(p.relative_to(cfg.home)).encode())
+            + sorted(cfg.roles.glob("*/coverage.json")) + named:
+        try:
+            label = str(p.relative_to(cfg.home))
+        except ValueError:
+            label = f"<package>/{p.name}"
+        h.update(label.encode())
         try:
             h.update(p.read_bytes())
         except OSError:
@@ -134,6 +148,7 @@ def compute(cfg) -> dict:
             it["demand"] += cfg.probe_bonus * w
             if slug not in it["roles"]:
                 it["roles"].append(slug)
+                it["count"] += 1          # a role that asked only through its probe still asked (was 0)
 
     buckets: dict = {}
     for key, it in items.items():
@@ -141,8 +156,8 @@ def compute(cfg) -> dict:
         name = b.name if b else unmapped_bucket(it["category"])
         bk = buckets.setdefault(name, {"name": name, "demand": 0.0, "action": b.action if b else "",
                                        "items": []})
-        if b and b.held_ref and not F.holds(b.held_ref, facts):
-            bk["action"] = (bk["action"] + f" [STALE? anchor '{b.held_ref}' no longer reads "
+        if b and b.held_ref and "[STALE?" not in bk["action"] and not F.holds(b.held_ref, facts):
+            bk["action"] = (bk["action"] + f" [STALE? anchor '{b.held_ref}' no longer reads "    # once per bucket
                             "held in facts.md; re-verify]").strip()
         it["noise"] = key in cfg.ignore
         it["demand"] = round(it["demand"], 2)

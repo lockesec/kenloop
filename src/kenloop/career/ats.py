@@ -46,6 +46,7 @@ STRUCTURAL = {
     "about", "requirements", "responsibilities", "qualifications", "preferred", "required",
     "benefits", "overview", "summary", "role", "team", "you", "we", "our", "the", "and",
     "what", "who", "why", "how", "bonus", "nice", "must", "have", "plus", "note", "apply",
+    "title",
 }
 # English words that a posting writes in capitals for emphasis ("this role is NOT for ..."): not skills
 CAPS_WORDS = {
@@ -60,9 +61,16 @@ JOB_CODE_RE = re.compile(r"^([A-Z]\d{4}-\d{4}|[A-Z]\d{5,7}|LI-\w+|[A-Z]{2}-(?:Re
 MAX_TERM_WORDS = 8     # a lexicon term longer than this is skipped with a warning (see docs/trust-rules.md)
 
 
+_WARNED: set = set()
+
+
 def _warn(msg: str) -> None:
+    """A heuristic warning, said once per command (doctor read 25 resumes and printed it 25 times)."""
     import sys
-    print(msg if msg.startswith("warn:") else "warn: " + msg, file=sys.stderr)
+    msg = msg if msg.startswith("warn:") else "warn: " + msg
+    if msg not in _WARNED:
+        _WARNED.add(msg)
+        print(msg, file=sys.stderr)
 
 
 #: A tag, a comment, a declaration or a processing instruction: a `<` that starts none of these
@@ -217,6 +225,9 @@ def _load_pack(path: Path) -> tuple:
                 continue
             terms.append((w.strip().lower(), f"{name}/{cat}"))
     ext = raw.get("extraction", {}) or {}
+    if not isinstance(ext, dict) or not isinstance(ext.get("acronym_noise", []) or [], list) \
+            or not all(isinstance(s, str) for s in ext.get("acronym_noise", []) or []):
+        raise NotEvaluable(f"lexicon pack {path}: `[extraction] acronym_noise` must be a list of strings")
     noise = {s.lower() for s in ext.get("acronym_noise", []) or []}
     al = raw.get("aliases", {}) or {}
     if not isinstance(al, dict) or not all(isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
@@ -375,6 +386,31 @@ _LATEX_BREAK = re.compile(
 _SPLIT_WORD = re.compile(r"[A-Za-z](?:\*{1,3}|_{2,3}|~~|`+|<[^>\n]{0,80}>|&#?\w{1,8};|\[)+[A-Za-z][^\s]{0,40}")
 
 
+def expand_tex(path: Path, depth: int = 0, seen=None, root=None) -> tuple:
+    """(LaTeX source with every \\input{...} and \\include{...} inlined, [the files inlined]). Names resolve
+    against the including file's folder, `.tex` optional; a missing one inlines nothing; 6 levels deep at most,
+    and a file never includes itself again. Only files inside the top file's folder are inlined: an
+    `\\input{../../x}` or an absolute path reads nothing outside it."""
+    seen = set() if seen is None else seen
+    root = path.resolve().parent if root is None else root
+    seen.add(path.resolve())
+    text = path.read_text(encoding="utf-8")
+    files: list = []
+    if depth > 5:
+        return text, files
+
+    def sub(m):
+        name = m.group(2).strip()
+        f = path.parent / (name if name.endswith(".tex") else name + ".tex")
+        if not f.is_file() or f.resolve() in seen or not f.resolve().is_relative_to(root):
+            return ""
+        inner, more = expand_tex(f, depth + 1, seen, root)
+        files.append(f)
+        files.extend(more)
+        return inner
+    return re.sub(r"(?<!\\)\\(input|include)\{([^}]+)\}", sub, text), files
+
+
 def resume_text(path: Path) -> str:
     """Markdown or plain text as is; LaTeX with comments and commands removed
     (``\\&`` survives as ``&``)."""
@@ -396,11 +432,21 @@ def resume_text(path: Path) -> str:
         raise NotEvaluable(f"resume {path} is not UTF-8 text ({cause}); a resume that cannot be read cannot be "
                            "checked, so save it as UTF-8 Markdown, text or LaTeX")
     if path.suffix == ".tex":
+        try:
+            raw = expand_tex(path)[0]                     # a sectioned resume keeps its content in \input files
+        except (OSError, UnicodeDecodeError) as e:
+            raise NotEvaluable(f"resume {path}: a file it \\inputs cannot be read as UTF-8 text ({e})") from e
         _warn("LaTeX is read heuristically (commands removed): a macro whose argument is a value, such as "
               "{\\color{blue}Docker}, can hide a term; to rely on check-claims, check a plain-text export "
               "(pandoc -t plain, detex)")
         raw = raw.replace("\r\n", "\n").replace("\r", "\n")      # CRLF and CR line endings read as LF
         raw = re.sub(r"(?<!\\)%[^\n]*(?:\n[ \t]*)?", "", raw)       # a comment eats its line break too
+        # the preamble names packages and classes, never the learner (\usepackage{TLCresume} read as a
+        # claim): drop it when the body is marked, and any loader command elsewhere
+        body = re.search(r"\\begin\{document\}", raw)
+        if body:
+            raw = raw[body.end():]
+        raw = re.sub(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(\[[^\]]*\])?\s*\{[^{}]*\}", " ", raw)
         raw = re.sub(r"\n[ \t]*(?=\n)", "\n", raw)                   # a white-space line is a blank line
         raw = re.sub(r"(?<!\n)\n(?!\n)", " ", raw)                     # a single line break is a space in LaTeX
         raw = re.sub(r"\\\\(\[[^\]\n]{0,200}\])?\*?", "\n", raw)       # two backslashes are a line break, not a command glued to the next word
@@ -438,7 +484,10 @@ def coverage(jd: str, resume: str, facts: str, cfg, lex: Lexicon, excluded=(), t
             present.append(k)
             continue
         anchor = cfg.equivalence.get(kl)
-        if anchor and F.token_in(anchor, rnorm) and lex.holds(anchor, facts):
+        # an equivalent counts only when the anchor itself may be claimed (do_not_claim, under any of its
+        # spellings) and appears on the resume under any spelling
+        if anchor and any(F.token_in(f, rnorm) for f in lex.forms(anchor.lower())) \
+                and claimable(anchor, facts, cfg, lex) and not on_do_not_claim(kl, cfg, lex):
             equiv.append({"term": k, "via": anchor})
             continue
         held = claimable(kl, facts, cfg, lex)
@@ -482,6 +531,48 @@ def _place_acronyms(jd, keywords, lex, headings, template):
     return kept, aside      # a term asked in several places: the strongest
 
 
+# Alternatives a requirement line offers: "GCP and/or AWS", "Claude Code, Cursor, or Codex",
+# "Python, SOAR, or other scripting". The list runs back from the "or" to the nearest opening
+# ("(", ":", ";", "such as", "like", "including", "e.g.", the line start) and forward to the next
+# closing ("," ";" "." ")" " and "). Any one member meets the requirement, so the fit counts the
+# list once ("GCP and/or AWS" read as two required skills, both missing).
+_OR = re.compile(r"(?<![a-z])(?:and/or|or)(?![a-z])")
+_OPEN = re.compile(r"[(:;]|(?<![a-z])(?:such as|like|including|e\.g\.?)(?![a-z])")
+_CLOSE = re.compile(r"[,;.)]|(?<![a-z/])and(?![a-z/])")
+
+
+def or_groups(line: str, terms, lex: Lexicon) -> list:
+    """[[term, ...]]: the terms of `line` that it offers as alternatives to each other (two or more)."""
+    n = F.normalize(line).split("\n")[0]
+    spans = []
+    for t in terms:
+        for f in lex.forms(t.lower()):
+            spans += [(m.start(), m.end(), t.lower()) for m in re.finditer(_bounded(f), n)]
+    groups = []
+    for m in _OR.finditer(n):
+        opens = [o.end() for o in _OPEN.finditer(n, 0, m.start())]
+        lo = opens[-1] if opens else 0
+        after = n[m.end():]
+        word = re.search(r"\S", after)
+        start = m.end() + (word.start() if word else 0)
+        c = _CLOSE.search(n, start + 1)
+        hi = c.start() if c else len(n)
+        g = sorted({t for s, e, t in spans if s >= lo and e <= hi})
+        if len(g) >= 2:
+            groups.append(g)
+    merged: list = []                 # two "or"s in one list ("A, B, or C, or D") are one list, transitively:
+    for g in groups:                  # a group joining two earlier ones joins them all (it took the first only)
+        s = set(g)
+        keep = []
+        for x in merged:
+            if s & x:
+                s |= x
+            else:
+                keep.append(x)
+        merged = keep + [s]
+    return sorted(sorted(x) for x in merged)
+
+
 def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), headings=None,
               template=None) -> dict:
     """Which section each term was asked in, the required/preferred split, years of
@@ -492,7 +583,7 @@ def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), 
     if template:      # a company's template line is not this role's requirement
         reqs = [ln for ln in reqs if re.sub(r"\s+", " ", ln.text.strip().lower()) not in template]
     req_ids = {id(ln) for ln in reqs}
-    unread = []
+    unread, groups = [], []
     parts = {}
     for ln in lines:
         if not ln.text or ln.heading:
@@ -506,6 +597,7 @@ def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), 
         if id(ln) in req_ids and not is_template:
             if got:
                 matched += 1
+                groups += [{"kind": ln.kind, "terms": g} for g in or_groups(ln.text, got, lex)]
             else:
                 unread.append(ln.text)
     for k in want:                       # a term only the whole text yields (it spans lines)
@@ -520,5 +612,5 @@ def placement(jd: str, keywords: list, covered: set, lex: Lexicon, excluded=(), 
     if not sec["found"]:
         sec["responsibilities"] = None
     return {"sections": sec, "term_sections": dict(sorted(where.items())), "parts": parts,
-            "years": S.years(lines),
+            "years": S.years(lines), "or_groups": groups,
             "unread": {"lines": len(reqs), "matched": matched, "unread": unread}}

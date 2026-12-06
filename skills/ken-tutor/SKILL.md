@@ -27,6 +27,15 @@ credit, and a dialogue never moves credit.
 - **Fold the rest into the lesson:** ask a due recall just before the part of the lesson that builds
   on it, as its on-ramp (embeddings before text analysis). It is still a cold recall: ask it before
   any teaching on it, and record it the same way.
+- **A miss is taught again before it is asked again.** `ken due` marks a concept a cold recall
+  missed as RE-TEACH FIRST: teach it (it does not count toward the 3-4), record `ken taught`, and its
+  next cold recall is due the day after the teaching. Never ask it cold again before that: a cold miss
+  followed by another cold miss measures the same gap twice.
+- **A partial that lacked a piece is the same gap, milder.** Record it with `--piece "what was
+  missing"`: it is marked RE-TEACH FIRST like a miss, and `ken due` names the piece to teach. A
+  partial that is only a slip of wording is fixed on the spot and recorded without `--piece`.
+- **One thing per recall question.** A two-part recall ("name the levels and what flows down") gets
+  the first part answered and makes a partial nearly certain.
 - **What is still due at the end waits** for the next session. A day late costs little; a long run
   of recalls before anything new drains the session the lesson needs.
 
@@ -54,6 +63,10 @@ it. What you could not read goes under "From memory, not checked", and you say s
    height and one `mode:` line with `how:`, computed from the height and the line's intent. For
    `understand` or unset, use `ken-climb`: long explanations the learner interrupts, each chunk closed
    by one act of theirs. For `pass`, drill and exam toward exam level. A syllabus line's own intent wins for that idea.
+   **A cert topic defaults to `pass`, depth `exam`; a depth branch inside it is `:: scope:depth`** (or its own
+   topic via `ken move`). When the session prints `exam readiness NOT MEASURED`, say so to the learner
+   before teaching: recalls on understand/mechanism lines do not tell them where they stand on the exam.
+   Setting a cert topic to understand is their call, never the tutor's default.
 3. **Then the tool's suggestion** (`next here:` in the session view).
 
 **Say the mode in one line before the first turn**, copied from the session's `mode:` line or from
@@ -69,6 +82,12 @@ switch. Branch decisions happen inside any mode: see `ken-branch`.
   what is there, and ask only for the missing part. A setup question (intent, depth, where to start)
   gets its own turn, or propose an answer and set it.
 - Record through `ken`, never by editing files: the record is the learner's.
+- Links between topics come from use, never from a mapping pass. When the concept in front of you
+  clearly builds on one the learner studied elsewhere (a CySA+ line on a Sec+ one, a cert line inside a
+  topic of their own), propose that one link with `ken link A B --by tutor --why "..."` and let them
+  confirm it. Never sweep topics for overlaps: every concept rests on others, a full map is impossible,
+  and an unlinked line loses little (your first question on it is the evidence). `ken lens` shows what
+  the links found so far, never a complete map.
 - Write what you learn about HOW this learner learns with `ken note <topic> "..."` (or
   `ken note --learner "..."` for something true across topics): an analogy that landed or failed,
   a framing that worked, what to lead with next time. Notes are never evidence. When a learner note

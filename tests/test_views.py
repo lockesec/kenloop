@@ -104,3 +104,35 @@ def test_the_cli_runs_the_views(home, web, capsys):
     for argv in (["dive", "web"], ["foundations", "web"], ["mastery", "web"],
                  ["board"]):
         assert run(home, *argv)[0] == 0, argv
+
+
+DEPTH_SYLLABUS = SYLLABUS + """- http :: TCP handshake :: what happens under a request :: scope:depth
+- tls :: Certificates :: who vouches for a server
+"""
+
+
+def test_depth_scope_is_listed_apart_and_never_in_the_denominator(cfg, home, web, capsys):
+    """An exam topic studied deep read 0/40 with 7 depth on-ramps in the count."""
+    (home / "topics" / "web" / "syllabus.md").write_text(DEPTH_SYLLABUS)
+    L.sync(cfg, "web", quiet=True)
+    L.record(cfg, "web", "http:tcp-handshake", "miss", quiet=True)
+    L.record(cfg, "web", "http:request", "ok", quiet=True)
+    capsys.readouterr()
+    assert V.mastery(cfg, "web") == 0
+    out = capsys.readouterr().out
+    head = out.splitlines()[0]
+    assert "0/4 mastered" in head and "+1 depth-scope" in head
+    assert "weak 0" in head                       # the depth miss is not an exam weakness
+    assert "exam coverage: 1/4" in out
+    assert "tls" in out and "UNMEASURED" in out.split("tls", 1)[1].splitlines()[0]
+    assert "http                     1/3" in out
+    depth_row = next(x for x in out.splitlines() if "http:tcp-handshake" in x)
+    assert depth_row.split()[0] == "depth" and "(weak)" in depth_row
+    assert V.board(cfg) == 0
+    assert "0/4 (0%)" in (b := capsys.readouterr().out) and "+1 depth" in b
+
+
+def test_a_topic_with_no_depth_scope_reads_as_before(cfg, web, capsys):
+    assert V.mastery(cfg, "web") == 0
+    out = capsys.readouterr().out
+    assert "0/3 mastered" in out.splitlines()[0] and "depth" not in out and "coverage" not in out

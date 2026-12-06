@@ -40,7 +40,9 @@ def rename(cfg, slug, old: str, new: str) -> int:
     cons = state["concepts"]
     if old not in cons:
         raise UsageError(f"{old!r} has no record in this topic: nothing to carry")
-    if cons.get(new, {}).get("attempts", 0):
+    # any row on the new id is a history of its own: an answer, but also a teaching, a dialogue or a
+    # prediction (attempts counts only answers, so a taught-only id passed the old guard and merged)
+    if cons.get(new, {}).get("attempts", 0) or any(r["concept"] == new for r in L.history(cfg, slug)[0]):
         raise UsageError(f"{new!r} already has a history of its own: merging two histories is not done here")
     from . import ledger as LG
     LG.append(d / "renames.jsonl", {"date": H.today().isoformat(), "from": old, "to": new}, L._check_rename)
@@ -48,6 +50,18 @@ def rename(cfg, slug, old: str, new: str) -> int:
     linked = re.sub(rf"(?<=part-of:){re.escape(old)}(?![\w:.-])|(?<=before:){re.escape(old)}(?![\w:.-])", new, text)
     if linked != text:
         H.write_text(syl, linked)
+    others = []                       # another topic's `before:<slug>/<old>` follows the rename too
+    ref = re.compile(rf"(?<=before:){re.escape(slug)}/{re.escape(old)}(?![\w:.-])")
+    for t in L.topics(cfg):
+        osyl = L.tdir(cfg, t) / "syllabus.md"
+        if t == slug or not osyl.is_file():
+            continue
+        ot = H.read_text(osyl, "syllabus")
+        nt = ref.sub(f"{slug}/{new}", ot)
+        if nt != ot:
+            H.write_text(osyl, nt)
+            L.sync(cfg, t, quiet=True)
+            others.append(t)
     bank = d / "questions.md"
     if bank.exists():
         b = H.read_text(bank, "question bank")
@@ -61,12 +75,150 @@ def rename(cfg, slug, old: str, new: str) -> int:
     L.save_state(cfg, slug, state)
     L.sync(cfg, slug, quiet=True)
     code = rebuild(cfg, slug)
-    links = "links updated in syllabus.md; " if linked != text else ""
+    links = ("links updated in syllabus.md; " if linked != text else "") + \
+            (f"before: links updated in {', '.join(others)}; " if others else "")
     print(f"{slug}: {old} -> {new}: its history now reads under the new id; {links}recorded in renames.jsonl")
     return code
 
 
-def rebuild(cfg, slug, check=False, skip_damaged=False) -> int:
+def _concept_line(text: str, cid: str):
+    """(index, line) of the syllabus line whose id is `cid`, else (None, None)."""
+    inside = False
+    for i, line in enumerate(text.splitlines()):
+        if line.startswith("## "):
+            inside = line[3:].strip().lower() == "concepts"
+            continue
+        if inside and line.lstrip().startswith("-") and "::" in line:
+            got = L.parse_syllabus("## Concepts\n" + line)
+            if got and got[0]["cid"] == cid:
+                return i, line
+    return None, None
+
+
+def _relink(line: str, target: str, to: str | None):
+    """(line, changed parts): a `before:` naming `target` now names `to` (dropped when None); a
+    `part-of:` naming it is dropped (a piece and its whole live in one topic)."""
+    parts, changed = line.split("::"), []
+    out = []
+    for p in parts:
+        key, _, val = p.strip().partition(":")
+        if key in L.EDGES and val.strip().lower() == target:
+            changed.append(p.strip())
+            if key == "before" and to:
+                out.append(f" before:{to}" + (" " if p.endswith(" ") else ""))
+            continue
+        out.append(p)
+    return "::".join(out).rstrip(), changed
+
+
+def move(cfg, slug, concept: str, dest: str, domain: str | None = None) -> int:
+    """Move a concept, with its history, to another topic. Neither log is rewritten: its rows are
+    COPIED onto the end of the other topic's log under the new id (each carrying `moved_from`), and
+    a moves.jsonl row in this topic says where it went, so replay here skips them and every
+    cross-topic reader follows it (`locate`). The syllabus line goes over without its `scope:`
+    (scope is relative to this topic's exam) and without links to concepts left behind; links here
+    that named it are dropped. Its bank section and foundations note go with it; transcripts are
+    copied, so the evidence behind this topic's old rows stays where they point."""
+    import shutil
+
+    from . import ledger as LG
+    L.need_topic(cfg, slug)
+    L.need_topic(cfg, dest)
+    if dest == slug:
+        raise UsageError("the topic it moves to is the topic it is in")
+    src, dst = L.tdir(cfg, slug), L.tdir(cfg, dest)
+    state = L.load_state(cfg, slug)
+    cid = L.resolve_concept(state, concept)
+    text = H.read_text(src / "syllabus.md", "syllabus")
+    i, line = _concept_line(text, cid)
+    if line is None:
+        raise UsageError(f"{cid!r} has no line in {slug}'s syllabus.md: nothing to move")
+    parts = [p.strip() for p in line.lstrip()[1:].split("::")]
+    dom = domain if domain is not None else parts[0]
+    dropped = [p for p in parts[2:] if p.partition(":")[0] in (*L.EDGES, "scope", "rung")]
+    new_line = "- " + " :: ".join([dom, *[p for p in parts[1:] if p not in dropped]])
+    new = L.parse_syllabus("## Concepts\n" + new_line)[0]["cid"]
+    dtext = H.read_text(dst / "syllabus.md", "syllabus") if (dst / "syllabus.md").exists() else "## Concepts\n"
+    if new in {c["cid"] for c in L.parse_syllabus(dtext)} or new in L.load_state(cfg, dest)["concepts"]:
+        raise UsageError(f"{dest} already has {new!r}: give another --domain, or rename one first")
+    names = L.renames(cfg, slug)
+    rows, damaged = L.read_log(cfg, slug)
+    if damaged:
+        raise NotEvaluable(f"{slug}: {len(damaged)} damaged log row(s) (first: {damaged[0]}); nothing moved")
+    carried = [r for r in rows if L.canonical(r["concept"], names) == cid]
+    newer = [r for r in L.newer_rows(cfg, slug) if L.canonical(r["concept"], names) == cid]
+    if newer:       # this ken cannot copy them, and the moves row would hide them here (review 2026-12-05)
+        raise NotEvaluable(f"{slug}/{cid}: {len(newer)} log row(s) written by a newer ken; nothing moved "
+                           "(move it with that ken, or upgrade)")
+    from . import marks as MK         # the learner's feeling about it goes too
+    mark_problems = MK.read_marks(cfg, slug)[1] + MK.read_marks(cfg, dest)[1]
+    if mark_problems:
+        raise NotEvaluable(f"a marks ledger is damaged ({mark_problems[0]}); nothing moved, so no mark is lost")
+    felt = MK.dated(cfg, slug).get(cid)
+    if L.read_log(cfg, dest)[1]:
+        raise NotEvaluable(f"{dest}: its log has damaged rows; nothing moved")
+    for t in {r["transcript"] for r in carried if r.get("transcript")}:
+        for a, b in ((src / t, dst / t), (L.graded_copy(cfg, slug, t), L.graded_copy(cfg, dest, t))):
+            if b.exists():
+                raise UsageError(f"{dest} already has {b.relative_to(dst).as_posix()}: nothing moved")
+    # Writes: the other topic first, then the moves row that hides the rows here.
+    for t in {r["transcript"] for r in carried if r.get("transcript")}:
+        for a, b in ((src / t, dst / t), (L.graded_copy(cfg, slug, t), L.graded_copy(cfg, dest, t))):
+            if a.is_file():
+                b.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(a, b)
+    H.write_text(dst / "syllabus.md", L.insert_concepts(dtext, [new_line]))
+    for r in carried:
+        LG.append(dst / "log.jsonl", {**r, "concept": new, "moved_from": f"{slug}/{r['concept']}"}, L._check_row,
+                  verified=True)      # dest's log was read in full and refused on damage above
+    if felt:
+        LG.append(MK._marks_path(cfg, dest), {"date": felt[1], "concept": new, "mark": felt[0],
+                                              "why": f"moved from {slug}/{cid}"}, MK._check_mark)
+    lines = text.splitlines()
+    del lines[i]
+    unlinked = []
+    for n, ln in enumerate(lines):
+        kept, gone = _relink(ln, cid, f"{dest}/{new}")
+        if gone:
+            lines[n] = kept
+            unlinked += gone
+    H.write_text(src / "syllabus.md", "\n".join(lines) + "\n")
+    for t in L.topics(cfg):              # other topics' `before:<slug>/<cid>` follow it
+        if t == slug or not (L.tdir(cfg, t) / "syllabus.md").exists():
+            continue
+        ts = L.tdir(cfg, t) / "syllabus.md"
+        old_text = H.read_text(ts, "syllabus")
+        out = [_relink(ln, f"{slug}/{cid}", new if t == dest else f"{dest}/{new}") for ln in old_text.splitlines()]
+        if any(g for _l, g in out):
+            H.write_text(ts, "\n".join(l for l, _g in out) + "\n")
+            unlinked += [f"{t}: {g}" for _l, gs in out for g in gs]
+    bank, dbank = src / "questions.md", dst / "questions.md"
+    if bank.exists():
+        b = H.read_text(bank, "question bank")
+        m = re.search(rf"^## {re.escape(cid)}[ \t]*\n.*?(?=^## |\Z)", b, flags=re.M | re.S)
+        if m:
+            section = re.sub(rf"^## {re.escape(cid)}", f"## {new}", m.group(0), count=1)
+            had = H.read_text(dbank, "question bank") if dbank.exists() else ""
+            H.write_text(dbank, (had.rstrip("\n") + "\n\n" if had.strip() else "") + section.rstrip("\n") + "\n")
+            H.write_text(bank, (b[:m.start()] + b[m.end():]).rstrip("\n") + "\n")
+    note_old = src / "foundations" / (cid.replace(":", "--") + ".md")
+    note_new = dst / "foundations" / (new.replace(":", "--") + ".md")
+    if note_old.is_file() and not note_new.exists():
+        note_new.parent.mkdir(parents=True, exist_ok=True)
+        note_old.rename(note_new)
+    LG.append(src / "moves.jsonl", {"date": H.today().isoformat(), "from": cid, "to_topic": dest, "to": new,
+                                    "dropped": dropped, "unlinked": unlinked}, L._check_move)
+    state["concepts"].pop(cid, None)
+    L.save_state(cfg, slug, state)
+    code = max(rebuild(cfg, slug), rebuild(cfg, dest))     # replay seeds identity from each syllabus
+    print(f"{slug}/{cid} -> {dest}/{new}: {len(carried)} log row(s) carried"
+          + (f"; dropped from its line: {', '.join(dropped)}" if dropped else "")
+          + (f"; links to it re-pointed (before) or dropped (part-of): {', '.join(unlinked)}" if unlinked else "")
+          + "; recorded in moves.jsonl")
+    return code
+
+
+def rebuild(cfg, slug, check=False, skip_damaged=False, accept_shorter=False) -> int:
     """--check: 0 matches, 3 drift, 2 when the log could not be read in full.
     Without --check: rewrite concepts.json from syllabus + log. A log with
     unreadable rows is refused unless --skip-damaged, which rebuilds from the
@@ -105,9 +257,26 @@ def rebuild(cfg, slug, check=False, skip_damaged=False) -> int:
         print(f"REFUSED {slug}: {len(problems)} log problem(s); fix the log, or pass --skip-damaged "
               "to rebuild from the readable rows only")
         return NOT_EVALUABLE
-    L.save_state(cfg, slug, new)
+    lost = L.lost_rows(cfg, slug, state)
+    L.save_state(cfg, slug, new, shorter_ok=accept_shorter)
+    if lost and accept_shorter:
+        print(f"{slug}: the log holds {lost} row(s) fewer than it once did; accepted as it is now")
     print(f"{slug}: rebuilt {len(new['concepts'])} concept(s) from the log"
           + (f"; skipped {len(problems)} damaged row(s)" if problems else ""))
+    # A rebuild accepts whatever the log now says: name every concept it moved, so an edit to the
+    # log (rows deleted or changed by hand) is seen at the moment it becomes the record.
+    old, fewer = state.get("concepts", {}), 0
+    for cid, c in sorted(new["concepts"].items()):
+        o = old.get(cid)
+        if not o:
+            continue
+        a0, a1 = o.get("attempts", 0), c.get("attempts", 0)
+        fewer += a1 < a0
+        if L.badge(o) != L.badge(c) or a1 != a0:
+            print(f"  changed {cid}: {L.badge(o)} -> {L.badge(c)}, {a0} -> {a1} answer(s)")
+    if fewer:
+        print(f"note: {fewer} concept(s) now count fewer answers than before: the log lost rows the record held "
+              "(edited by hand?). The rebuilt record is what the log says now")
     return OK
 
 
@@ -349,13 +518,18 @@ def validate(cfg, slug=None) -> int:
     if not slug:
         from . import questions as Q
         damaged += Q.read(cfg)[1]
+    # the home ledgers the modules keep (links, proposals, ...), through doctor's seam
+    from .. import modules
+    for _name, check in modules.doctors():
+        for level, text in check(cfg):
+            (damaged if level == "NOT EVALUABLE" else hard).append(text)
     for w in warn:
         H.warn(f"warn: {w}")
     for h in hard:
         print(f"FAIL {h}")
     for d in damaged:
         print(f"DAMAGED {d}")
-    print(f"validate: {len(hard)} failure(s), {len(warn)} warning(s), {len(damaged)} damaged log row(s)"
+    print(f"validate: {len(hard)} failure(s), {len(warn)} warning(s), {len(damaged)} damaged row(s)"
           + ("; the log cannot be read in full, so the topic is not evaluable (see `rebuild --check`)"
              if damaged else ""))
     return NOT_EVALUABLE if damaged else FINDINGS if hard else OK

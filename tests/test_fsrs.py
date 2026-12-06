@@ -55,3 +55,10 @@ def test_no_exam_leaves_no_clamp_field():
     c = {}
     fsrs.update(c, fsrs.GOOD, D)
     assert "exam_clamp" not in c
+
+
+def test_the_exam_clamp_leaves_a_concept_whose_recall_holds_to_the_exam_day():
+    """With an exam close, the clamp pulled even well-held concepts back every 2-3 days. A concept whose predicted recall on the exam day is still >= the target is left alone."""
+    exam = D + dt.timedelta(days=10)
+    assert fsrs.exam_clamp(100, exam, D, stability=400.0) == (100, "")           # holds: not pulled in
+    assert fsrs.exam_clamp(100, exam, D, stability=2.0)[1] == "ridgeline"        # fades: pulled in

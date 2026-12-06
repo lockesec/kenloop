@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 
+from ..core import height as HT
 from ..core import home as H
 from ..core import learn as L
 from ..core.errors import OK, NotEvaluable
@@ -38,11 +39,6 @@ def emit_problem(name) -> str:
     return ""
 
 
-def _comment_safe(text) -> str:
-    """Text for inside an HTML comment: no `--`, so no early `-->` and no nested `<!--`."""
-    return re.sub(r"-{2,}", "-", re.sub(r"\s+", " ", str(text))).replace("<!-", "<!").strip()
-
-
 def graduation(cfg, slug) -> dict:
     """Candidates for facts.md: concepts that passed every evidence gate, are not held yet and
     can be written as a line that passes the claim gate. Refuses like the evidence does."""
@@ -57,8 +53,12 @@ def graduation(cfg, slug) -> dict:
         ev = {**ev, "passed": [c for c in ev["passed"] if c in ok]}
         for k in ("suspect", "not retained", "not breadth-tested", "drilled solo"):
             out[k] = [c for c in out[k] if c in ok]          # an unpromoted concept is not held back: it is interest
+    gone = dict(HT.faded(cfg, slug))
+    out["faded"] = [cid for cid in ev["passed"] if cid in gone]
     for cid in ev["passed"]:
         c = state["concepts"][cid]
+        if cid in gone:
+            continue                             # passed once, but the recall has faded: re-check before claiming it
         if F.holds(c.get("name", ""), facts):
             out["held"].append(cid)
         elif emit_problem(c.get("name", cid)):
@@ -72,6 +72,8 @@ WHY = {"suspect": "a piece of it was answered wrong since you last got it right:
        "not retained": f"correct on fewer than {RETENTION_DAYS} separate days",
        "not breadth-tested": f"fewer than {BREADTH_TYPES} question types at {int(BREADTH_RATE * 100)}%+ "
                              "(record --qtype)",
+       "faded": "passed every gate once, but predicted recall has faded below 70% since the last review: "
+                 f"re-check it (`{H.PROG} due TOPIC`) before you claim it",
        "drilled solo": f"never answered unaided on a day when {INTERFERENCE_OTHERS}+ other concepts were also studied"}
 
 
@@ -120,7 +122,7 @@ def graduate(cfg, slug, emit=False) -> int:
         lines = [emit_line(n) for n in names]
         head = (f"<!-- paste the lines below under `## Held` in facts.md: "
                 f"`{H.PROG} jobs graduate {slug} --emit` @ {H.today()}: "
-                f"{_comment_safe(conf.get('title', slug))}; {len(lines)} retained-mastered -->")
+                f"{H.comment_safe(conf.get('title', slug))}; {len(lines)} retained-mastered -->")
         block = "\n".join([head, *lines])
         # the block must pass its own gate, or nothing is printed
         sheet = "## Held\n" + block
@@ -147,7 +149,7 @@ def graduate(cfg, slug, emit=False) -> int:
               f"(`{H.PROG} jobs promote {slug} CONCEPT --why ...` if a job needs it)")
         for cid in g["not promoted"]:
             print(f"  {cid}")
-    for k in ("suspect", "not retained", "not breadth-tested", "drilled solo"):
+    for k in ("suspect", "not retained", "not breadth-tested", "drilled solo", "faded"):
         if g[k]:
             print(f"## Mastered but held back: {k} ({len(g[k])}): {WHY[k]}")
             for cid in g[k]:
@@ -159,6 +161,14 @@ def graduate(cfg, slug, emit=False) -> int:
 
 def _words(text: str) -> set:
     return {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", text.lower())}
+
+
+def _only_inside_a_longer_name(name: str, text: str) -> bool:
+    """Every place `name` appears in the line, it is the start of a longer capitalised name ("Singularity"
+    in "Singularity Control", a SentinelOne product, is not the physics concept): ambiguous, so not a
+    match. A name that stands alone anywhere in the line still matches (Docker in "Docker, Kubernetes")."""
+    hits = list(re.finditer(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text, re.IGNORECASE))
+    return bool(hits) and all(re.match(r"[ \t]+[A-Z][\w-]*", text[m.end():]) for m in hits)
 
 
 def held_vs_study(cfg, facts: str) -> list:
@@ -182,7 +192,8 @@ def held_vs_study(cfg, facts: str) -> list:
         title = _words(f"{conf.get('title', '')} {t.replace('-', ' ')}")
         for b in blocks:
             text = b.text.lstrip("-*+ ").strip()
-            named = [cid for cid, c in cons.items() if c.get("name") and F.holds(c["name"], f"## Held\n- {text}")]
+            named = [cid for cid, c in cons.items() if c.get("name") and F.holds(c["name"], f"## Held\n- {text}")
+                     and not _only_inside_a_longer_name(c["name"], text)]
             if career:
                 for cid in named:
                     if L.badge(cons[cid]) != "mastered":

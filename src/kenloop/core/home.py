@@ -101,6 +101,43 @@ def load_config(home: Path, how: str = "") -> Config:
     return Config(home=home, raw=raw)
 
 
+LOCK_WAIT = 60.0      # seconds a command waits for another one in the same home (KENLOOP_LOCK_WAIT)
+
+
+@contextlib.contextmanager
+def locked(home: Path):
+    """One command at a time per study home: an exclusive advisory lock on the home directory itself
+    (no lock file to commit or leave behind), held for the whole command. The CLI and ken-mcp (which
+    runs the CLI) both read the log, decide, append and write concepts.json; two at once could each
+    write a state missing the other's row. Waits up to KENLOOP_LOCK_WAIT seconds, then refuses.
+    Where the platform has no flock (Windows), commands are not serialised."""
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    import time
+    try:
+        wait = float(os.environ.get("KENLOOP_LOCK_WAIT", LOCK_WAIT))
+    except ValueError:
+        raise UsageError("KENLOOP_LOCK_WAIT must be a number of seconds") from None
+    fd = os.open(home, os.O_RDONLY)
+    try:
+        end = time.monotonic() + max(0.0, wait)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise NotEvaluable(f"another {PROG} command is still running in {home} (waited {wait:g}s); "
+                                       "nothing was done: run this again when it finishes") from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)                  # closing the descriptor releases the lock
+
+
 def write_text(path: Path, text: str) -> None:
     """Write-then-rename through a unique temp file in the same directory, so a
     crash leaves the old file or the new one, never half of either."""
@@ -159,6 +196,48 @@ def one_line(value, what: str):
     if isinstance(value, str) and re.search(r"[\r\n\v\f\x1c-\x1e\x85  ]", value):
         raise UsageError(f"{what} must be one line (it holds a line break)")
     return value
+
+
+def comment_safe(text) -> str:
+    """Text for inside an HTML comment: one line, no `--`, so no early `-->` and no nested `<!--`.
+    Shared by graduation and certs (it was graduate's private helper, imported across modules)."""
+    return re.sub(r"-{2,}", "-", re.sub(r"\s+", " ", str(text))).replace("<!-", "<!").strip()
+
+
+#: The home's data format. Bump it when a ken starts writing something an older ken would misread
+#: (a new value in a closed set, a new required field); the older ken then says to upgrade instead of
+#: guessing. Recorded in FORMAT_FILE, machine-owned, so config.toml is never rewritten.
+FORMAT = 1
+FORMAT_FILE = ".ken-format"
+
+
+def format_of(home: Path):
+    """The home's recorded data format: 0 when none is recorded, None when the file cannot be read as
+    a whole number (it may be a newer ken's: it is not overwritten)."""
+    p = Path(home) / FORMAT_FILE
+    if not p.exists():
+        return 0
+    try:
+        return int(p.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def check_format(home: Path) -> None:
+    """Warn when a newer ken has written this home; record this ken's format when the home has none
+    or an older one (never lowers it). A read-only home is left as it is."""
+    p = Path(home) / FORMAT_FILE
+    have = format_of(home)
+    if have is None:                          # there, but not a number this ken reads: never overwritten
+        warn(f"warn: {p} does not hold a format number this ken reads; left as it is (a newer ken's?)")
+        return
+    if have > FORMAT:
+        warn(f"warn: this home was written by a newer ken (data format {have}; this ken reads {FORMAT}): what "
+             f"it does not know is kept on disk but not read; upgrade ken")
+        return
+    if have < FORMAT and os.access(home, os.W_OK):
+        with contextlib.suppress(OSError):
+            write_text(p, f"{FORMAT}\n")
 
 
 def warn(msg: str) -> None:

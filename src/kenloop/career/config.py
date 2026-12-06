@@ -44,6 +44,7 @@ class CareerConfig(H.Config):
     bar: float = 4.0
     deadline_days: int = 3
     min_bucket_demand: float = 2.0
+    drop: bool = False
     targets: list = field(default_factory=list)
     profile: dict = field(default_factory=dict)
     wants: dict = field(default_factory=dict)
@@ -51,6 +52,8 @@ class CareerConfig(H.Config):
     org_aliases: dict = field(default_factory=dict)
     digest: dict = field(default_factory=lambda: {"families": [], "near": [], "search": [], "exclude": [],
                                                            "fresh_days": 14})
+    #: why the career sections were not read (a study command loads them leniently): "" when they were
+    career_error: str = ""
 
     @property
     def facts(self) -> Path:
@@ -102,12 +105,22 @@ def _list(v, key):
     return v
 
 
-def load(home: Path, how: str = "") -> CareerConfig:
+def load(home: Path, how: str = "", strict: bool = True) -> CareerConfig:
     """The core config of an initialised home, with the career sections read and checked.
-    A malformed section is NOT EVALUABLE and names the key."""
+    A malformed section is NOT EVALUABLE and names the key. With `strict` off (a study command),
+    a malformed career section is not fatal: the career fields keep their defaults and
+    `career_error` says why, so the job search stops and the study verbs still run. A config.toml
+    that is not TOML at all stops every command either way."""
     base = H.load_config(home, how)
-    cfg = CareerConfig(home=base.home, raw=base.raw)
-    raw = base.raw
+    try:
+        return _career(CareerConfig(home=base.home, raw=base.raw), base.raw)
+    except NotEvaluable as e:
+        if strict:
+            raise
+        return CareerConfig(home=base.home, raw=base.raw, career_error=str(e))
+
+
+def _career(cfg: CareerConfig, raw: dict) -> CareerConfig:
     ats = _table(raw, "ats")
     cfg.packs = [safe_name(n, "config: ats.packs entry", NotEvaluable) for n in _strs(ats.get("packs"), "ats.packs")]
     ul = ats.get("user_lexicon", "") or ""
@@ -138,6 +151,10 @@ def load(home: Path, how: str = "") -> CareerConfig:
         cfg.bar = _num(nx["bar"], "next.bar")
     if "deadline_days" in nx:
         cfg.deadline_days = _int(nx["deadline_days"], "next.deadline_days")
+    if "drop" in nx:
+        if not isinstance(nx["drop"], bool):
+            raise NotEvaluable("config: `next.drop` must be true or false")
+        cfg.drop = nx["drop"]
     if "min_bucket_demand" in nx:
         cfg.min_bucket_demand = _num(nx["min_bucket_demand"], "next.min_bucket_demand")
     src = _table(raw, "sources")
@@ -156,6 +173,13 @@ def load(home: Path, how: str = "") -> CareerConfig:
                 raise NotEvaluable(f"config: `sources.targets[{i}]` (workday) needs `site`, the career site's "
                                    "name in its URL (e.g. \"External\")")
             tgt.update(host=host, site=site)
+        elif t["board"] == "icims":
+            from .sources import ICIMS_HOST
+            host = t.get("host")
+            if not isinstance(host, str) or not ICIMS_HOST.match(host):
+                raise NotEvaluable(f"config: `sources.targets[{i}]` (icims) needs `host` like "
+                                   "\"careers-acme.icims.com\"")
+            tgt.update(host=host)
         cfg.targets.append(tgt)
     al = src.get("aliases", {}) or {}
     if not isinstance(al, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in al.items()):

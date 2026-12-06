@@ -41,11 +41,14 @@ def events(cfg, slug) -> list:
 
 
 def promoted(cfg, slug) -> set:
-    """Concepts whose LAST event is a promote."""
+    """Concepts whose LAST event is a promote, under their current ids: a rename keeps the promotion. A
+    concept moved to another topic leaves it here (promotion is a decision about this interest topic;
+    promote it again where it went)."""
     last: dict = {}
+    names, gone = L.renames(cfg, slug), L.moves(cfg, slug)
     for row in events(cfg, slug):
-        last[row["concept"]] = row["event"]
-    return {c for c, e in last.items() if e == "promote"}
+        last[L.canonical(row["concept"], names)] = row["event"]
+    return {c for c, e in last.items() if e == "promote" and c not in gone}
 
 
 def demand_terms(cfg, concept: dict, lex=None) -> list:

@@ -38,7 +38,12 @@ def _record(cfg, ns) -> int:
     L.record(cfg, ns.slug, ns.concept, ns.result, ns.note, ns.guess, ns.confidence,
              ns.hint_depth, ns.lookup, ns.mode, ns.qtype, ns.etype,
              rubric=L.parse_rubric(ns.rubric) if ns.rubric else None, grader=ns.grader,
-             belief=belief, open_questions=ns.open, depth=ns.depth)
+             belief=belief, open_questions=ns.open, depth=ns.depth, piece=ns.piece)
+    return OK
+
+
+def _regrade(cfg, ns) -> int:
+    L.regrade(cfg, ns.slug, ns.concept, ns.result, ns.why, ns.by, ns.on, ns.n, ns.piece)
     return OK
 
 
@@ -109,8 +114,12 @@ def _rename(cfg, ns) -> int:
     return L.rename(cfg, ns.slug, ns.old, ns.new)
 
 
+def _move(cfg, ns) -> int:
+    return L.move(cfg, ns.slug, ns.concept, ns.to, ns.domain)
+
+
 def _rebuild(cfg, ns) -> int:
-    return L.rebuild(cfg, ns.slug, ns.check, ns.skip_damaged)
+    return L.rebuild(cfg, ns.slug, ns.check, ns.skip_damaged, ns.accept_shorter)
 
 
 def _brief(cfg, ns) -> int:
@@ -127,6 +136,7 @@ HANDLERS = {
         "bank": _bank,
         "quiz": _quiz,
         "record": _record,
+        "regrade": _regrade,
         "dive": _dive,
         "foundations": _foundations,
         "mastery": _mastery,
@@ -143,6 +153,7 @@ HANDLERS = {
         "recall": _recall,
         "map": _map,
         "rename": _rename,
+        "move": _move,
         "rebuild": _rebuild,
         "brief": _brief,
         "validate": _validate,
@@ -186,6 +197,8 @@ def commands(groups) -> None:
     a.add_argument("--confidence", default="", help="low, med or high, stated before seeing the answer")
     a.add_argument("--hint-depth", type=int, default=0, help="0-4, the highest hint used (0 = none, the default)")
     a.add_argument("--lookup", action="store_true", help="read the answer (hint depth 4)")
+    a.add_argument("--piece", default="", help="with partial: the piece the answer lacked (not a slip of wording); "
+                                               "the concept is marked re-teach first, like a miss")
     a.add_argument("--mode", default="practice", help="practice, exam, diagnose, learn, dialogue or predict "
                                                       "(their guess before the explanation: never credited)")
     a.add_argument("--depth", default="", choices=("exam", "mechanism", "first-principles"),
@@ -203,6 +216,16 @@ def commands(groups) -> None:
     g.add_argument("--next", default="", dest="next_step", help="what to learn to get past it")
     g.add_argument("--open", action="append", default=[], help="a question left open (repeatable)")
     g.add_argument("--claude-wrong", default="", help="an error of the tutor's that you caught")
+    a = ls.add_parser("regrade", help="correct the grade of an answer already recorded (the row stays; "
+                                      "the correction is its own row)")
+    a.add_argument("slug")
+    a.add_argument("concept")
+    a.add_argument("result", choices=["ok", "partial", "miss"])
+    a.add_argument("--why", default="", help="why the first grade was wrong (required)")
+    a.add_argument("--by", default="tutor", choices=("tutor", "learner"), help="who saw it (default: tutor)")
+    a.add_argument("--on", default="", help="the answer's date (default: the last day with a graded answer)")
+    a.add_argument("--n", type=int, default=0, help="the n-th graded answer that day (default: the last)")
+    a.add_argument("--piece", default="", help="with partial: the piece the answer lacked")
     a = ls.add_parser("talk", help="what is known about one concept and how your reasoning went; --protocol prints "
                                    "the graded-dialogue method")
     a.add_argument("slug")
@@ -271,10 +294,17 @@ def commands(groups) -> None:
     a.add_argument("slug")
     a.add_argument("old", help="the concept id the log knows it by")
     a.add_argument("new", help="its id now (domain:name) in syllabus.md")
+    a = ls.add_parser("move", help="move a concept with its history to another topic (neither log is rewritten)")
+    a.add_argument("slug")
+    a.add_argument("concept")
+    a.add_argument("to", help="the topic it moves to (create it first with `plan`)")
+    a.add_argument("--domain", help="its domain there (default: the one it has here)")
     a = ls.add_parser("rebuild", help="re-derive state from the log (--check: exit 3 on drift)")
     a.add_argument("slug")
     a.add_argument("--check", action="store_true")
     a.add_argument("--skip-damaged", action="store_true", help="rebuild from the readable log rows only")
+    a.add_argument("--accept-shorter", action="store_true", help="the log holds fewer rows than it once did, "
+                   "on purpose: record it as it is now (doctor stops naming the loss)")
     a = ls.add_parser("brief", help="a bundle for writing a topic's questions, in the bank's format")
     a.add_argument("slug")
     a = ls.add_parser("validate", help="integrity of topics and banks")

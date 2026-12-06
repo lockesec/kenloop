@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from . import height as HT
 from . import home as H
 from . import learn as L
 from .errors import NOT_EVALUABLE, OK, NotEvaluable
@@ -167,14 +168,49 @@ def _counts(cons) -> Counter:
     return Counter(L.badge(c) for c in cons.values())
 
 
+def _split_scope(cons) -> tuple:
+    """(exam-scope, depth-scope) concepts. A depth-scope concept is studied for understanding
+    under an exam topic; it never counts toward the exam's denominator."""
+    exam = {k: c for k, c in cons.items() if c.get("scope", "exam") != "depth"}
+    return exam, {k: c for k, c in cons.items() if k not in exam}
+
+
+def _coverage_lines(exam) -> list:
+    """Per domain: exam-scope concepts with any recorded attempt / all of them. A domain with
+    none reads UNMEASURED, never as weak: absence is not a measurement."""
+    by_dom: dict = {}
+    for c in exam.values():
+        d = by_dom.setdefault(c.get("domain", "") or "-", [0, 0])
+        d[1] += 1
+        d[0] += 1 if c.get("attempts", 0) else 0
+    total = sum(v[0] for v in by_dom.values())
+    out = [f"  exam coverage: {total}/{len(exam)} exam-scope concept(s) have any recorded answer"]
+    for d in sorted(by_dom):
+        got, n = by_dom[d]
+        out.append(f"    {d:<24} {got}/{n}" + ("  UNMEASURED" if not got else ""))
+    return out
+
+
 def mastery(cfg, slug) -> int:
     cons = _concepts(cfg, slug)
-    counts = _counts(cons)
+    exam, depth = _split_scope(cons)
+    counts = _counts(exam)
     title = L.load_config(cfg, slug).get("title", slug)
-    print(f"{title}: {counts['mastered']}/{len(cons)} mastered   "
-          + "  ".join(f"{k} {counts[k]}" for k in ORDER))
-    for cid, c in sorted(cons.items(), key=lambda kv: (ORDER.index(L.badge(kv[1])), kv[0])):
-        line = f"  {L.badge(c):<8} {cid:<40} {c.get('correct', 0)}/{c.get('attempts', 0)}"
+    print(f"{title}: {counts['mastered']}/{len(exam)} mastered   "
+          + "  ".join(f"{k} {counts[k]}" for k in ORDER)
+          + (f"   (+{len(depth)} depth-scope concept(s), listed apart, not counted)" if depth else ""))
+    if depth:
+        print("\n".join(_coverage_lines(exam)))
+    bank = L.load_bank(cfg, slug)
+    deeper = {}                       # answers the tutor asked deeper than the line's setting
+    for r in L.history(cfg, slug)[0]:
+        if r.get("above_setting"):
+            deeper[r["concept"]] = deeper.get(r["concept"], 0) + 1
+    rows = [(cid, c, "") for cid, c in exam.items()] + [(cid, c, "depth") for cid, c in depth.items()]
+    for cid, c, tag in sorted(rows, key=lambda r: (r[2], ORDER.index(L.badge(r[1])), r[0])):
+        line = f"  {(tag or L.badge(c)):<8} {cid:<40} {c.get('correct', 0)}/{c.get('attempts', 0)}"
+        if tag:
+            line += f"  ({L.badge(c)})"
         active = _active(c)
         if active:
             line += f"  recurring x{active[0][1]}: {active[0][0][:44]}"
@@ -184,6 +220,13 @@ def mastery(cfg, slug) -> int:
             line += "  (breadth not tested)"
         if c.get("repeats"):
             line += f"  ({c['repeats']} same-day repeat(s): counted, no credit)"
+        if deeper.get(cid):
+            line += f"  ({deeper[cid]} answer(s) asked deeper than the line's depth setting: the tutor's call)"
+        if L.badge(c) in ("good", "mastered") and not bank.get(cid):
+            line += "  (no banked question: the credit rests on answers graded off the record)"
+        r = HT.recall_now(cfg, slug, cid)[0] if not (c.get("reteach") or c.get("retaught")) else None
+        if r is not None and L.badge(c) != "new":
+            line += f"  recall now {HT.pct(r)}% ({HT.band(r)})" + (": re-check it" if HT.band(r) == "faded" else "")
         print(line)
 
     def total(field, a="attempts", b="correct"):
@@ -232,15 +275,19 @@ def board(cfg) -> int:
             damaged.append(f"{t}: {e}")
             continue
         code = max(code, L.log_verdict(cfg, t, state))
-        counts = _counts(cons)
-        pct[t] = round(100 * counts["mastered"] / len(cons)) if cons else 0
+        exam, depth = _split_scope(cons)
+        counts = _counts(exam)
+        pct[t] = round(100 * counts["mastered"] / len(exam)) if exam else 0
         kind = ",".join(conf.get("outlets", [])) or "curiosity"
         # graded dialogues never move the badges (quiz credit only), so a strong first day and a
         # struggling one read the same there; their reasoning is what tells them apart
         rm = [sum(m.values()) / len(m) for m in (L.reasoning_means(c) for c in cons.values()) if m]
-        print(f"{t:<24}{kind:<14}{counts['mastered']}/{len(cons)} ({pct[t]}%)".ljust(52)
+        print(f"{t:<24}{kind:<14}{counts['mastered']}/{len(exam)} ({pct[t]}%)".ljust(52)
               + f"{due[t]:<6}" + " ".join(f"{k} {counts[k]}" for k in ORDER)
-              + (f"  reasoning {sum(rm) / len(rm):.1f}/2 on {len(rm)}" if rm else ""))
+              + (f"  reasoning {sum(rm) / len(rm):.1f}/2 on {len(rm)}" if rm else "")
+              + (f"  +{len(depth)} depth" if depth else "")
+              + (f"  faded {len(gone)} (re-check)" if (gone := HT.faded(cfg, t)) else "")
+              + (f"  [passed {L.off_schedule(cfg, t)}: off the schedule]" if L.off_schedule(cfg, t) else ""))
     for d in damaged:
         print(f"NOT EVALUABLE {d}")
     return max(code, NOT_EVALUABLE) if damaged else code

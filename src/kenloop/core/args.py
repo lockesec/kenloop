@@ -11,7 +11,7 @@ from .errors import UsageError
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         sub = self.prog.removeprefix(H.PROG).strip()   # main() prefixes "ken: "
-        raise UsageError(f"{sub + ': ' if sub else ''}{message}")
+        raise UsageError(f"{sub + ': ' if sub else ''}{message} (`{self.prog} --help` lists the options)")
 
 
 def count(text: str) -> int:

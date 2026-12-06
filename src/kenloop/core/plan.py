@@ -49,7 +49,8 @@ def sync(cfg, slug, quiet=False) -> int:
             added += 1
             cur = state["concepts"][c["cid"]] = {}
         for k in L.IDENTITY:
-            if c.get(k) or k in ("desc", "scope", "status", "part_of", "before", "intent", "depth", "rung", "same"):
+            if c.get(k) or k in ("cluster", "desc", "scope", "status", "part_of", "before", "intent", "depth", "rung", "same", "level",
+                                   "knowledge"):
                 cur[k] = c.get(k, "")
     L.save_state(cfg, slug, state)
     if not quiet:
@@ -83,6 +84,12 @@ def plan(cfg, slug, title=None, goal=None, origin=None, seed=None, force=False, 
     exists = d.is_dir()
     if exists and not (force or origin):
         raise UsageError(f"topic {slug} exists; pass --force to update its title/goal (the syllabus is never overwritten)")
+    if not exists:        # a typo of a topic you have makes a new, empty one: say which it is close to
+        import difflib
+        near = difflib.get_close_matches(slug, L.topics(cfg), n=2, cutoff=0.8)
+        if near:
+            H.warn(f"note: {slug} is a new topic, close to the existing {', '.join(near)}; if that was a typo, "
+                   f"delete topics/{slug} (it holds nothing yet)")
     d.mkdir(parents=True, exist_ok=True)
     conf = L.load_config(cfg, slug)
     conf.setdefault("title", title or slug.replace("-", " "))
@@ -135,7 +142,9 @@ def plan(cfg, slug, title=None, goal=None, origin=None, seed=None, force=False, 
 def insert_concepts(text: str, new_lines: list) -> str:
     """Append lines at the end of the Concepts section, never reordering it."""
     lines = text.splitlines()
-    start = next(i for i, ln in enumerate(lines) if re.match(r"^## Concepts\s*$", ln))
+    start = next((i for i, ln in enumerate(lines) if re.match(r"^## concepts\s*$", ln, re.I)), None)
+    if start is None:                 # the parser reads `## concepts` in any case; so does the writer
+        raise UsageError("the syllabus has no `## Concepts` section to add the line to")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     while end > start + 1 and not lines[end - 1].strip():
         end -= 1

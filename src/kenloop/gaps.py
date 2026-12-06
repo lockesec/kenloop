@@ -49,8 +49,15 @@ def _check(row) -> None:
         raise ValueError(f"by {row.get('by')!r}")
 
 
+def read(cfg) -> tuple:
+    """(rows, damaged lines): every gap under where its concept lives NOW (renames and moves followed,
+    `logged_as` keeps the id it was written under), as the scouts and branches ledgers are read."""
+    good, damaged = LG.read(_path(cfg), _check)
+    return L.located(cfg, good), damaged
+
+
 def rows(cfg, topic=None) -> list:
-    out = LG.read(_path(cfg), _check)[0]
+    out = read(cfg)[0]
     return [r for r in out if topic is None or r["topic"] == topic]
 
 
@@ -81,7 +88,7 @@ def line(g) -> str:
 def latest(cfg, topic, n=3) -> tuple:
     """(the last n gaps on this topic, how many there are, damaged lines): what `ken session` shows a
     tutor before the first turn. Damage is returned, never read as "no gaps"."""
-    good, damaged = LG.read(_path(cfg), _check)
+    good, damaged = read(cfg)
     rs = [r for r in good if r["topic"] == topic]
     return rs[-n:], len(rs), damaged
 
@@ -91,7 +98,7 @@ def review(cfg, topic) -> int:
     the tutor's, and so is asking the learner."""
     L.need_topic(cfg, topic)
     today = H.today().isoformat()
-    good, damaged = LG.read(_path(cfg), _check)
+    good, damaged = read(cfg)
     rs = [r for r in good if r["topic"] == topic and r["date"] == today]
     print(f"tutor review: {topic}, {today}")
     print(f"  1. Re-read the session. Log each miss on yourself: `{H.PROG} gap {topic} CONCEPT \"...\" --kind K` "
@@ -114,7 +121,7 @@ def review(cfg, topic) -> int:
 
 
 def show(cfg, topic=None) -> int:
-    good, damaged = LG.read(_path(cfg), _check)
+    good, damaged = read(cfg)
     rs = [r for r in good if topic is None or r["topic"] == topic]
     tops = [topic] if topic else L.topics(cfg)
     state = {t: L.load_state(cfg, t)["concepts"] for t in tops}

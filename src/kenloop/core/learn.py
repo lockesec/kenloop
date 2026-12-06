@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import json
 import os
 import re
 
 from . import fsrs
 from . import home as H
 from .errors import (
+    NewerValue,
     NotEvaluable,
     UsageError,
 )
@@ -55,16 +57,16 @@ STATUSES = {
 }
 MODES = ("practice", "exam", "diagnose", "learn", "dialogue", "teach", "predict")
 # teach: the concept was TAUGHT this day (freeform, bottom-up). It is not an attempt: no credit, no
-# streak, no schedule. It makes the concept "touched" for the on-ramp, and a quiz on it the same day
+# streak; its first cold recall is scheduled for the next day. It makes the concept "touched" for the on-ramp, and a quiz on it the same day
 # counts as a repeat (seen today), never as a credited first look.
 # predict: the learner's guess BEFORE the explanation ("what do you think happens when ..."). A wrong
 # guess still helps memory once the answer follows (pretesting), so it is recorded with its result,
 # but it is never credited, and like teach it makes a later answer that day a repeat.
-QTYPES = ("recall", "applied", "edge", "comparison", "debugging")
+QTYPES = ("recall", "applied", "edge", "comparison", "debugging", "pbq")    # pbq: a performance-based (hands-on, scenario) item
 ETYPES = ("term-confusion", "concept-conflation", "wrong-scope", "detail-slip", "misapplication", "other")
 TESTED_BY = {"term-confusion": {"recall"}, "detail-slip": {"recall"},
              "concept-conflation": {"comparison"}, "wrong-scope": {"comparison"},
-             "misapplication": {"applied"}}
+             "misapplication": {"applied", "pbq"}}         # a pbq is an applied task in a set scenario
 RESOLVES_ALL = {"edge", "debugging"}
 MAX_SLUG = 64
 CONFIG_KEYS = ("title", "goal", "origin", "deadline", "complete", "exam_date", "passed")      # text
@@ -78,7 +80,14 @@ KEY_ALIASES = {"deadline": "exam_date", "complete": "passed"}
 # depth: where teaching starts and how far it goes (what it is / how it works / why it works).
 INTENTS = ("understand", "pass")
 DEPTHS = ("exam", "mechanism", "first-principles")    # ordered: shallow to deep
-CHOICES = {"intent": INTENTS, "depth": DEPTHS}
+# Where a topic (or one line) sits on its field's ladder, and what kind of knowing it is.
+# level: a cert takes its vendor's public tier; a topic of your own covers the field
+# ("landscape"), above every tier. A link between two levels is containment, higher over lower; two
+# lines at one level are peers. knowledge: concept (what and why), practical (doing it: composing a
+# query, not naming the GUI), or mixed. Two axes, so a practical topic is not "between" two tiers.
+TIERS = ("beginner", "intermediate", "advanced", "landscape")       # ordered: narrow slice to whole field
+KNOWLEDGE = ("concept", "practical", "mixed")
+CHOICES = {"intent": INTENTS, "depth": DEPTHS, "level": TIERS, "knowledge": KNOWLEDGE}
 # Where what you learn in a topic may go besides your own head. None is the normal case:
 # studied for its own sake. "career": it may graduate into facts.md. "cert": toward an exam.
 OUTLETS = ("career", "cert")
@@ -86,12 +95,13 @@ OUTLETS = ("career", "cert")
 # schedule and record as any topic; it is never tied to job demand and never graduates into
 # facts.md. A topic with no kind is a career topic.
 IDENTITY = ("name", "domain", "desc", "cluster", "scope", "status", "part_of", "before", "intent", "depth", "rung",
-            "same")
+            "same", "level", "knowledge")
 EDGES = {"part-of": "part_of", "before": "before"}   # syllabus marker -> concept field
 MASTERY_FIELDS = ("attempts", "correct", "streak", "partials", "guesses", "hints", "correct_days",
                   "errors", "resolved_idx", "by_type", "by_conf", "last_seen", "stability",
                   "difficulty", "interval", "due", "exam_clamp", "dialogues", "by_reasoning", "repeats",
-                  "taught", "last_taught", "predictions", "last_predicted")
+                  "taught", "last_taught", "predictions", "last_predicted", "reteach", "reteach_piece", "retaught", "last_review", "tested",
+                  "overviewed")
 RETENTION_DAYS = 2
 INTERFERENCE_OTHERS = 3
 BREADTH_TYPES, BREADTH_RATE = 2, 0.6
@@ -266,8 +276,7 @@ def twin_seen(cfg, slug, cid, day) -> list:
     out = []
     for t, k, _n, _b in twins(cfg, slug, cid):
         try:
-            names = renames(cfg, t)
-            if any(r["date"] == day and canonical(r["concept"], names) == k for r in read_log(cfg, t)[0]):
+            if any(r["date"] == day and r["concept"] == k for r in history(cfg, t)[0]):
                 out.append(t)
         except NotEvaluable:
             continue
@@ -319,15 +328,44 @@ def load_state(cfg, slug) -> dict:
 
 # the type of each derived field every reader relies on (a bool is never a number here)
 _FIELD_TYPES = {**{k: (int,) for k in ("attempts", "correct", "guesses", "hints", "interval",
-                                       "partials", "repeats", "streak")},
+                                       "partials", "repeats", "streak", "tested")},
                 **{k: (int, float) for k in ("stability", "difficulty")},
-                **{k: (str,) for k in ("due", "last_seen", "name", "desc", "domain", "scope", "cluster")},
+                **{k: (str,) for k in ("due", "last_seen", "last_review", "retaught", "name", "desc", "domain", "scope", "cluster")},
                 **{k: (list,) for k in ("correct_days", "errors")},
                 **{k: (dict,) for k in ("by_conf", "by_type")}}
 
 
-def save_state(cfg, slug, state) -> None:
+def log_lines(cfg, slug) -> int:
+    """How many readable rows topic's log.jsonl holds. A damaged line is not counted: removing one by hand
+    is a repair, and doctor names damage on its own."""
+    p = tdir(cfg, slug) / "log.jsonl"
+    try:
+        lines = p.read_bytes().splitlines()
+    except OSError:
+        return 0
+    n = 0
+    for ln in lines:
+        try:
+            n += isinstance(json.loads(ln), dict)
+        except ValueError:
+            pass
+    return n
+
+
+def save_state(cfg, slug, state, shorter_ok=False) -> None:
+    """Write concepts.json. It keeps `log_rows`, the most rows the log has ever held: rows are only
+    appended (moves, renames and regrades add rows), so a log that now holds fewer lost rows by hand,
+    and `doctor` says so after the rebuild that accepted it. `shorter_ok` (rebuild
+    --accept-shorter) records the log as it is now."""
+    n = log_lines(cfg, slug)
+    state["log_rows"] = n if shorter_ok else max(int(state.pop("log_rows", 0) or 0), n)
     H.write_json(tdir(cfg, slug) / "concepts.json", state)
+
+
+def lost_rows(cfg, slug, state=None) -> int:
+    """How many rows the log held once and does not now (0 when none were lost)."""
+    state = state or load_state(cfg, slug)
+    return max(0, int(state.get("log_rows", 0) or 0) - log_lines(cfg, slug))
 
 
 # --- grammars -----------------------------------------------------------------
@@ -360,7 +398,7 @@ def parse_syllabus(text: str) -> list:
         parts = [p.strip() for p in line.lstrip()[1:].split("::")]
         c = {"domain": parts[0], "name": parts[1] if len(parts) > 1 else "", "desc": "",
              "cluster": "", "scope": "exam", "status": "", "part_of": "", "before": "",
-             "intent": "", "depth": "", "rung": "", "same": ""}
+             "intent": "", "depth": "", "rung": "", "same": "", "level": "", "knowledge": ""}
         desc = []
         for p in parts[2:]:
             key, _, val = p.partition(":")
@@ -446,7 +484,7 @@ def parse_path(text: str) -> list:
     return out
 
 
-_MARK = re.compile(r"::\s*(intent|depth):\s*([\w-]+)")
+_MARK = re.compile(r"::\s*(" + "|".join(CHOICES) + r"):\s*([\w-]+)")
 
 
 def path_settings(text: str) -> dict:
@@ -469,7 +507,8 @@ def path_settings(text: str) -> dict:
 
 
 def concept_setting(cfg, slug, c: dict, key: str, _cache: dict | None = None) -> str:
-    """A concept's intent or depth: its own line, else its rung's (`## Path` marker), else the topic's."""
+    """A concept's intent, depth, level or knowledge: its own line, else its rung's (`## Path` marker),
+    else the topic's."""
     if c.get(key):
         return c[key]
     p = tdir(cfg, slug) / "syllabus.md"
@@ -486,11 +525,120 @@ def load_bank(cfg, slug) -> dict:
 
 # --- the log and the credit rules ---------------------------------------------
 
-def read_log(cfg, slug) -> tuple:
+def read_log(cfg, slug, raw=False, keep_newer=False) -> tuple:
     """(rows, problems). An undecodable line or a row with no valid date is
-    reported and skipped; it is never replayed at today's date."""
+    reported and skipped; it is never replayed at today's date. Every reader sees an answer as
+    regraded (regrades.jsonl) unless `raw`: the log row itself is never rewritten.
+    A row a newer ken wrote is counted where it stands when regrades are matched (a regrade names the
+    n-th answer of the day), then left out unless `keep_newer` (marked ledger.NEWER)."""
     from . import ledger as LG
-    return LG.read(tdir(cfg, slug) / "log.jsonl", _check_row)
+    rows, problems = LG.read(tdir(cfg, slug) / "log.jsonl", _check_row, keep_newer=True)
+    fixes = [] if raw else regrades(cfg, slug)
+    unmatched = []
+    if fixes:
+        rows, unmatched = apply_regrades(rows, fixes, renames(cfg, slug))
+    if not keep_newer:
+        rows = [r for r in rows if LG.NEWER not in r]
+    return rows, problems + [f"regrade of {f['concept']} on {f['on']} (answer {f['n']}) matches no graded answer"
+                             for f in unmatched]
+
+
+def newer_rows(cfg, slug) -> list:
+    """The log rows a newer ken wrote, as written: kept on disk, never credited here. A view that
+    summarises the record says how many it left out; a verb that copies history refuses them."""
+    from . import ledger as LG
+    return [r for r in read_log(cfg, slug, raw=True, keep_newer=True)[0] if LG.NEWER in r]
+
+
+def history(cfg, slug) -> tuple:
+    """(rows, problems): the topic's log as every reader should see it - regrades applied (read_log),
+    each row under its concept's CURRENT id (renames followed; `logged_as` keeps the id it was written
+    under, so a key built from a row stays the same after a rename), and the rows of a concept moved to
+    another topic left out (they were copied there and replay there). The one way to read a log; only
+    the integrity verbs that rewrite or copy history read it raw (read_log), and a test holds that line
+    (suspects, interference, graduation, beliefs and open questions read old ids).
+    A row dated tomorrow (the ledger's grace for two clocks) is held back until its day: no credit."""
+    rows, problems = read_log(cfg, slug)
+    today = H.today().isoformat()
+    if any(r["date"] > today for r in rows):     # the ledger's one day of grace: read, but no credit yet
+        rows = [r for r in rows if r["date"] <= today]
+    names, gone = renames(cfg, slug), moves(cfg, slug)
+    if not names and not gone:
+        return rows, problems
+    out = []
+    for r in rows:
+        cid = canonical(r["concept"], names)
+        if cid in gone:
+            continue
+        out.append(r if cid == r["concept"] else {**r, "concept": cid, "logged_as": r["concept"]})
+    return out, problems
+
+
+def graded(r) -> bool:
+    """An answer the tutor graded by hand: what a regrade can correct. A teaching row carries no
+    grade, a prediction is never credited, and a dialogue is graded by its rubric's rule."""
+    return r.get("mode", "practice") not in ("teach", "predict", "dialogue")
+
+
+def _check_regrade(r) -> None:
+    H.iso_date(r["date"])
+    H.iso_date(r["on"])
+    for k in ("concept", "why"):
+        if not isinstance(r.get(k), str) or not r[k].strip():
+            raise ValueError(f"a regrade row needs {k}")
+    if r.get("result") not in RESULTS or r.get("was") not in RESULTS:
+        raise ValueError(f"result/was {r.get('result')!r}/{r.get('was')!r}")
+    if isinstance(r.get("n"), bool) or not isinstance(r.get("n"), int) or r["n"] < 1:
+        raise ValueError(f"n {r.get('n')!r}")
+    if r.get("by") not in ("tutor", "learner"):
+        raise ValueError(f"by {r.get('by')!r}")
+    if r.get("piece") and r["result"] != "partial":
+        raise ValueError("piece is for a partial")
+
+
+def regrades(cfg, slug) -> list:
+    """The topic's corrections, in the order made. STRICT: read in part, an answer would count with
+    the grade that was found wrong."""
+    from . import ledger as LG
+    return LG.read(tdir(cfg, slug) / "regrades.jsonl", _check_regrade)[0]
+
+
+def apply_regrades(rows, fixes, names) -> tuple:
+    """(rows with each correction applied, fixes that matched no answer). A fix names its answer as the
+    n-th graded row on that concept that day, in log order; a later fix of the same answer wins."""
+    where = {}
+    for i, r in enumerate(rows):
+        if graded(r):
+            where.setdefault((r["date"], canonical(r["concept"], names)), []).append(i)
+    out, unmatched = list(rows), []
+    for f in fixes:
+        pos = where.get((f["on"], canonical(f["concept"], names)), [])
+        if not 1 <= f["n"] <= len(pos):
+            unmatched.append(f)
+            continue
+        i = pos[f["n"] - 1]
+        r = {k: v for k, v in out[i].items() if k != "piece"}
+        r.update(result=f["result"], correct=f["result"] == "ok",
+                 regraded={"date": f["date"], "was": result_of(rows[i]), "by": f["by"], "why": f["why"]})
+        if f["result"] != "ok":
+            r["guess"] = False
+        elif "guess" in rows[i]:       # back to ok: a guess stays a guess, whatever an earlier fix said
+            r["guess"] = rows[i]["guess"]
+        if f.get("piece"):
+            r["piece"] = f["piece"]
+        out[i] = r
+    return out, unmatched
+
+
+_WORD = re.compile(r"[a-z][a-z0-9-]{0,39}")
+
+
+def _unknown(key: str, v) -> None:
+    """A value outside the known set: a plain word reads as a newer ken's value (kept, no credit,
+    not damage); anything else (a number, a list, stray spaces or capitals) is damage."""
+    if isinstance(v, str) and _WORD.fullmatch(v):
+        raise NewerValue(f"{key} {v!r}")
+    raise ValueError(f"{key} {v!r}")
 
 
 def _check_row(r) -> None:
@@ -500,7 +648,7 @@ def _check_row(r) -> None:
     H.iso_date(r["date"])
     if not isinstance(r.get("concept"), str) or not r["concept"]:
         raise KeyError("concept")
-    if "result" in r and r["result"] not in RESULTS:
+    if "result" in r and r["result"] not in RESULTS:       # never extended: every credit rule reads it
         raise ValueError(f"result {r['result']!r}")
     if "result" not in r and not isinstance(r.get("correct"), bool):
         raise ValueError("neither result nor correct")
@@ -510,11 +658,18 @@ def _check_row(r) -> None:
     for k, allowed in (("confidence", CONFIDENCE), ("mode", MODES), ("qtype", QTYPES), ("etype", ETYPES)):
         v = r.get(k, "")
         if v not in ("",) + tuple(allowed):
-            raise ValueError(f"{k} {v!r}")
+            _unknown(k, v)
     if not isinstance(r.get("guess", False), bool) or not isinstance(r.get("note", ""), str):
         raise ValueError("guess/note type")
+    if not isinstance(r.get("piece", ""), str) or (r.get("piece") and r.get("result") != "partial"):
+        raise ValueError("piece is a string on a partial row")
     if r.get("depth", "") not in ("",) + DEPTHS:
-        raise ValueError(f"depth {r.get('depth')!r}")
+        _unknown("depth", r.get("depth"))
+    if "above_setting" in r and (r["above_setting"] not in DEPTHS or not r.get("depth")
+                                 or DEPTHS.index(r["depth"]) <= DEPTHS.index(r["above_setting"])):
+        raise ValueError(f"above_setting {r.get('above_setting')!r} is not a depth below the row's")
+    if "overview" in r and (r["overview"] is not True or r.get("mode") != "teach"):
+        raise ValueError("overview is true, on a teach row only")
     if not isinstance(r.get("due", False), bool):
         raise ValueError(f"due {r.get('due')!r}")
     si = r.get("seen_in", [])
@@ -629,9 +784,14 @@ def row_depth(row: dict) -> str:
     return "mechanism" if row.get("mode") in ("teach", "learn", "dialogue") else "exam"
 
 
+def result_of(row: dict) -> str:
+    """ok / partial / miss, for rows written before `result` existed too (they carry only `correct`)."""
+    return row.get("result", "ok" if row.get("correct") else "miss")
+
+
 def facets(row: dict) -> dict:
     """The derived flags every reader of the log must agree on."""
-    ok = row.get("result", "ok" if row.get("correct") else "miss") == "ok"
+    ok = result_of(row) == "ok"
     guess = bool(row.get("guess")) and ok
     conf = row.get("confidence")
     if conf is None:
@@ -667,9 +827,20 @@ def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
     if f["taught"]:
         c["taught"] = c.get("taught", 0) + 1
         c["last_taught"] = day
-        if not c.get("due"):
-            # no credit, but the first cold recall is scheduled: tomorrow, with no interval (edge
+        if row.get("overview"):
+            c["overviewed"] = day     # the wide pass: the whole shape, its pieces named (wide, then deep)
+        if c.get("reteach"):
+            # re-taught after a miss: the next cold recall is the day after THIS teaching, not the
+            # day after the miss (a cold miss followed by another cold miss measures one gap twice)
+            c.pop("reteach")
+            c.pop("reteach_piece", None)
+            c["retaught"] = day        # still not held: the next cold recall decides it
+            c["due"] = (_dt.date.fromisoformat(day) + _dt.timedelta(days=1)).isoformat()
+        elif not c.get("due") or c["due"] <= day:
+            # no credit, but the next cold recall is scheduled: tomorrow, with no interval (edge
             # #22). Unscheduled, a taught concept fell out of every list and was never recalled.
+            # Already due when re-taught: a recall today follows the teaching and
+            # is a repeat, so the cold recall moves to the day after. A future schedule is kept.
             c["due"] = (_dt.date.fromisoformat(day) + _dt.timedelta(days=1)).isoformat()
         return
     if f["predicted"]:
@@ -683,6 +854,7 @@ def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
         # or schedule. A miss or partial on a repeat counts against you as usual (below): being
         # shown it and still getting it wrong is honest evidence, however soon it comes.
         c["attempts"] = c.get("attempts", 0) + 1
+        c.setdefault("tested", 0)
         c["correct"] = c.get("correct", 0) + f["ok"]
         c["partials"] = c.get("partials", 0) + (row.get("result") == "partial")
         c["last_seen"] = day
@@ -708,6 +880,10 @@ def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
         return
     result = row.get("result", "ok" if row.get("correct") else "miss")
     c["attempts"] = c.get("attempts", 0) + 1
+    # a TEST is a fresh look: not a check inside a teaching block (learn) and not a same-day
+    # repeat. Until one, the badge stays new: the idea is new to the learner, whatever ken has
+    # seen: weak means it has been tested and is weak
+    c["tested"] = c.get("tested", 0) + (not f["massed"] and not repeat)
     c["correct"] = c.get("correct", 0) + f["ok"]
     c["partials"] = c.get("partials", 0) + (result == "partial")
     c["streak"] = c.get("streak", 0) + 1 if f["unaided_ok"] else 0
@@ -730,6 +906,19 @@ def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
         bc["correct"] += f["ok"]
     if f["unaided_ok"]:
         _resolve_errors(c, qt)
+        c.pop("reteach", None)
+        c.pop("reteach_piece", None)
+        c.pop("retaught", None)
+    elif result == "miss" and not f["massed"]:
+        c["reteach"] = day          # a miss is taught again before it is asked cold again
+        c.pop("reteach_piece", None)
+        c.pop("retaught", None)
+    elif result == "partial" and row.get("piece") and not f["massed"]:
+        # a partial that lacked a piece (not a slip of wording) is the same gap in a milder form:
+        # the piece is taught before the concept is asked cold again
+        c["reteach"] = day
+        c["reteach_piece"] = row["piece"]
+        c.pop("retaught", None)
     if not f["ok"] or f["guess"] or f["assisted"] or f["massed"]:
         g = fsrs.AGAIN
     elif f["effortful"]:
@@ -739,8 +928,23 @@ def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
     fsrs.update(c, g, _dt.date.fromisoformat(day), exam)
 
 
+def studied(c: dict) -> bool:
+    """Answered or taught at least once: what `fresh` (never studied) is the opposite of."""
+    return bool(c.get("attempts") or c.get("taught"))
+
+
+def due_now(c: dict, today: str) -> bool:
+    """Due for review on `today` (ISO day): answered before and due (an answered concept with no due day
+    is due), or taught and its first cold recall has come. The one rule for every view that
+    asks "is it due": due, quiz order and next (quiz missed the taught ones)."""
+    if c.get("attempts"):
+        return not c.get("due") or c["due"] <= today
+    return bool(c.get("taught") and c.get("due") and c["due"] <= today)
+
+
 def badge(c: dict) -> str:
-    if not c.get("attempts"):
+    # state written before `tested` was kept has only attempts: read it as before until rebuilt
+    if not c.get("tested", c.get("attempts")):
         return "new"
     return ("weak", "fair", "good")[c.get("streak", 0)] if c.get("streak", 0) < 3 else "mastered"
 
@@ -761,6 +965,54 @@ def renames(cfg, slug) -> dict:
     return {r["from"]: r["to"] for r in LG.read(tdir(cfg, slug) / "renames.jsonl", _check_rename)[0]}
 
 
+def _check_move(r) -> None:
+    H.iso_date(r["date"])
+    for k in ("from", "to_topic", "to"):
+        if not isinstance(r.get(k), str) or not r[k]:
+            raise ValueError(f"a move row needs {k}")
+
+
+def moves(cfg, slug) -> dict:
+    """{concept id (current name in this topic): (topic, id there)}, from the topic's append-only
+    moves.jsonl (written by `move`). STRICT, like renames: read in part, a moved concept's rows
+    would replay here as well as in the topic it went to."""
+    from . import ledger as LG
+    rows = LG.read(tdir(cfg, slug) / "moves.jsonl", _check_move)[0]
+    return {r["from"]: (r["to_topic"], r["to"]) for r in rows}
+
+
+def locate(cfg, topic: str, cid: str) -> tuple:
+    """(topic, id) where a concept logged as `cid` in `topic` lives now: renames, then moves to
+    another topic, followed in order; a loop is stopped."""
+    seen = set()
+    while (topic, cid) not in seen:
+        seen.add((topic, cid))
+        cid = canonical(cid, renames(cfg, topic))
+        went = moves(cfg, topic).get(cid)
+        if not went:
+            break
+        topic, cid = went
+    return topic, cid
+
+
+def located(cfg, rows: list) -> list:
+    """Rows of a home-wide ledger (each names a `topic` and a `concept`: scouts, branches) under where
+    the concept lives NOW (renames, then moves: `locate`). The row as written is kept in `logged_as`
+    (topic/id) when it moved, so a key built from it does not change. A damaged renames or moves
+    ledger raises, as it does for the log."""
+    out, memo = [], {}
+    for r in rows:
+        t, c = r.get("topic"), r.get("concept")
+        if not (isinstance(t, str) and isinstance(c, str) and t and c):
+            out.append(r)
+            continue
+        if (t, c) not in memo:
+            memo[(t, c)] = locate(cfg, t, c) if (tdir(cfg, t)).is_dir() else (t, c)
+        nt, nc = memo[(t, c)]
+        out.append(r if (nt, nc) == (t, c) else {**r, "topic": nt, "concept": nc, "logged_as": f"{t}/{c}"})
+    return out
+
+
 def canonical(cid: str, mapping: dict) -> str:
     """A logged concept id under its current name: renames followed in order, a loop stopped."""
     seen = set()
@@ -773,7 +1025,7 @@ def canonical(cid: str, mapping: dict) -> str:
 def replay(cfg, slug, state) -> tuple:
     """(new state, problems): identity from `state`, mastery from the log only.
     Rows are applied in stable date order, so merged logs rebuild identically."""
-    rows, problems = read_log(cfg, slug)
+    rows, problems = history(cfg, slug)
     exam = exam_date(load_config(cfg, slug))
     new = {k: v for k, v in state.items() if k != "concepts"}
     new["concepts"] = {cid: {k: v for k, v in c.items() if k not in MASTERY_FIELDS}
@@ -782,11 +1034,10 @@ def replay(cfg, slug, state) -> tuple:
     if syl.exists():                  # a lost concepts.json rebuilds from syllabus + log
         for c in parse_syllabus(H.read_text(syl, "syllabus")):
             new["concepts"].setdefault(c["cid"], {k: c[k] for k in IDENTITY})
-    names = renames(cfg, slug)
-    if names:
-        rows = [dict(r, concept=canonical(r["concept"], names)) for r in rows]
-        for old in names:
-            new["concepts"].pop(old, None)
+    for old in renames(cfg, slug):    # history() already reads the rows under the new ids
+        new["concepts"].pop(old, None)
+    for cid in moves(cfg, slug):      # and leaves out what was carried to another topic (it replays there)
+        new["concepts"].pop(cid, None)
     ordered = sorted(rows, key=lambda r: r["date"])
     for r, rep in zip(ordered, repeats(ordered)):
         c = new["concepts"].get(r["concept"])
@@ -821,17 +1072,23 @@ def resolve_concept(state, ref: str) -> str:
     for pool in ([c for c in cons if c.startswith(ref)],
                  [c for c in cons if ref.lower() in c.lower() or ref.lower() == cons[c].get("name", "").lower()]):
         if len(pool) == 1:
+            if not pool[0].startswith(ref):         # matched inside the id or by name: say which concept
+                H.warn(f"{ref!r} read as {pool[0]}")
             return pool[0]
         if len(pool) > 1:
             raise UsageError(f"{ref!r} matches {len(pool)} concepts: {', '.join(sorted(pool)[:8])}{', ...' if len(pool) > 8 else ''}")
-    raise UsageError(f"no concept matches {ref!r}")
+    import difflib
+    near = difflib.get_close_matches(ref.lower(), list(cons), n=3, cutoff=0.5) or difflib.get_close_matches(
+        ref.lower(), [c.get("name", "").lower() for c in cons.values()], n=3, cutoff=0.5)
+    raise UsageError(f"no concept matches {ref!r}" + (f"; did you mean {', '.join(near)}?" if near else
+                     f"; the topic has {len(cons)} concept(s)" + (f", e.g. {', '.join(sorted(cons)[:5])}" if cons else "")))
 
 
 def dialogue_path(cfg, slug, cid, day):
     """Where the next dialogue's transcript is kept: the evidence behind its grade. A path an
     earlier grade already rests on is never reused, so a second dialogue on the same concept the
     same day gets its own file (-2, -3, ...) and the first grade's evidence stays intact."""
-    used = {r.get("transcript") for r in read_log(cfg, slug)[0] if r.get("transcript")}
+    used = {r.get("transcript") for r in history(cfg, slug)[0] if r.get("transcript")}
     base = f"{day}-{slugify(cid)}"
     n = 1
     while True:
@@ -876,9 +1133,14 @@ def _dialogue_fields(cfg, slug, cid, result, mode, qtype, rubric, grader, belief
         # still never credited: apply_row returns at the prediction before any scoring
         return {"before": belief["before"]} if belief else {}
     if mode != "dialogue":
-        if rubric or grader or belief or open_questions:
-            raise UsageError("--rubric, --grader, the belief options and --open are for --mode dialogue only")
-        return {}
+        if rubric or belief or open_questions:
+            raise UsageError("--rubric, the belief options and --open are for --mode dialogue only")
+        if mode == "predict" and grader:
+            raise UsageError("a prediction is never judged, so it names no --grader")
+        # who judged an answer is worth keeping on any row (an audit of the tutor's marks); on a
+        # quiz or recall row it is stored only: the verdict is still the result given
+        grader = (grader or "").strip()
+        return {"grader": grader} if grader else {}
     if not rubric:
         raise UsageError("a dialogue is graded by its rubric: give --rubric move=score,...")
     if qtype:
@@ -913,7 +1175,7 @@ def graded_copy(cfg, slug, transcript: str):
 
 def record(cfg, slug, concept, result, note="", guess=False, confidence="", hint_depth=0,
            lookup=False, mode="practice", qtype="", etype="", quiet=False, rubric=None, grader="",
-           belief=None, open_questions=(), depth="", due=None) -> dict:
+           belief=None, open_questions=(), depth="", due=None, piece="") -> dict:
     qdepth = depth           # the question's depth; `depth` below is reused for the hint depth
     if result not in RESULTS:
         raise UsageError(f"result must be one of {', '.join(RESULTS)}")
@@ -921,6 +1183,11 @@ def record(cfg, slug, concept, result, note="", guess=False, confidence="", hint
                                (qtype, QTYPES, "--qtype"), (etype, ETYPES, "--etype")):
         if val and val not in allowed:
             raise UsageError(f"{what} {val!r} is not one of {', '.join(allowed)}")
+    if mode == "teach":
+        raise UsageError(f"teaching is recorded with `{H.PROG} taught`, not as an answer")
+    piece = (piece or "").strip()
+    if piece and result != "partial":
+        raise UsageError("--piece names what a partial answer lacked; a miss is re-taught whole, and ok lacks nothing")
     hint_depth = 0 if hint_depth is None else hint_depth
     if isinstance(hint_depth, bool) or not isinstance(hint_depth, int) or not 0 <= hint_depth <= 4:
         raise UsageError(f"--hint-depth {hint_depth!r} is outside 0-4 (0 = no hint, 4 = read the answer)")
@@ -934,24 +1201,32 @@ def record(cfg, slug, concept, result, note="", guess=False, confidence="", hint
            "guess": bool(guess) and ok, "qtype": qtype or "", "etype": etype or "",
            "confidence": confidence or ("low" if guess else ""), "hint_depth": depth,
            "mode": mode or "practice", "note": note or "", **extra}
+    if piece:
+        row["piece"] = piece
     c = state["concepts"][cid]
     row["depth"] = qdepth or question_depth(cfg, slug, c, row["mode"])
+    setting = concept_setting(cfg, slug, c, "depth")
+    if qdepth and setting and DEPTHS.index(qdepth) > DEPTHS.index(setting):
+        # the tutor says the question went deeper than the line is set to: kept, and it counts at that
+        # depth, but the row says so and the views show it
+        row["above_setting"] = setting
     row["due"] = bool(c.get("due") and c["due"] <= row["date"]) if due is None else bool(due)
-    earlier, damaged = read_log(cfg, slug)
+    earlier, damaged = history(cfg, slug)
     if damaged:     # a row appended now would be replayed against a record that cannot be read in full
         raise NotEvaluable(f"{slug}: {len(damaged)} damaged log row(s) (first: {damaged[0]}); nothing recorded. "
                            f"Fix the line, or `{H.PROG} rebuild {slug} --skip-damaged`, then record again")
-    names = renames(cfg, slug)        # a row logged under an old name is the same concept
-    repeat = any(r["date"] == row["date"] and canonical(r["concept"], names) == cid for r in earlier)
+    repeat = any(r["date"] == row["date"] and r["concept"] == cid for r in earlier)   # under current ids
     seen_in = twin_seen(cfg, slug, cid, row["date"])
     if seen_in:          # decided now and kept on the row, so replay never has to read another topic
         row["seen_in"] = seen_in
         repeat = True
     if not repeat and not extra and mode not in ("learn", "predict"):
         qs = load_bank(cfg, slug).get(cid, [])
-        if ok and not qs and facets(row)["unaided_ok"]:
+        warned = any(r["concept"] == cid and r.get("result") == "ok" for r in earlier)
+        if ok and not qs and facets(row)["unaided_ok"] and not warned:     # once: `mastery` keeps the label
             H.warn(f"warn: {cid} has no banked question, so this credit rests on a question asked off the record; "
-                   f"bank it (`{H.PROG} bank {slug} {cid} ...`) so the evidence can be read back")
+                   f"bank it (`{H.PROG} bank {slug} {cid} ...`) so the evidence can be read back (said once; "
+                   f"`{H.PROG} mastery {slug}` keeps marking it)")
         types = {q.get("type") for q in qs if q.get("type")}
         if qtype and types and qtype not in types:
             H.warn(f"warn: --qtype {qtype} matches none of {cid}'s banked questions ({', '.join(sorted(types))}); "
@@ -1006,17 +1281,86 @@ def rederive(cfg, slug) -> list:
     return probs
 
 
+def regrade(cfg, slug, concept, result, why, by="tutor", on="", n=0, piece="") -> dict:
+    """Correct the grade of an answer already recorded: the log row stays as written,
+    the correction is its own row in regrades.jsonl, and state is replayed from both. Default: the
+    last graded answer on the concept."""
+    if result not in RESULTS:
+        raise UsageError(f"result must be one of {', '.join(RESULTS)}")
+    if by not in ("tutor", "learner"):
+        raise UsageError("--by is tutor or learner")
+    why, piece = (why or "").strip(), (piece or "").strip()
+    if not why:
+        raise UsageError("a regrade says why the first grade was wrong: --why \"...\"")
+    if piece and result != "partial":
+        raise UsageError("--piece names what a partial answer lacked; a miss is re-taught whole, and ok lacks nothing")
+    state = load_state(cfg, slug)
+    cid = resolve_concept(state, concept)
+    rows, damaged = history(cfg, slug)
+    if damaged:
+        raise NotEvaluable(f"{slug}: {len(damaged)} log problem(s) (first: {damaged[0]}); nothing regraded")
+    mine = [r for r in rows if graded(r) and r["concept"] == cid]
+    if not mine:
+        raise UsageError(f"{cid} has no graded answer to regrade (taught and predicted rows carry no grade; "
+                         "a dialogue is graded by its rubric)")
+    on = on or max(r["date"] for r in mine)
+    try:
+        H.iso_date(on)
+    except (TypeError, ValueError) as e:      # 2026-02-30 passes the shape but is no date
+        raise UsageError(f"--on {on!r} is not a date: {e}") from None
+    day = [r for r in mine if r["date"] == on]
+    if not day:
+        raise UsageError(f"{cid} has no graded answer on {on} (answers on: "
+                         f"{', '.join(sorted({r['date'] for r in mine})[-5:])})")
+    n = n or len(day)
+    if not 1 <= n <= len(day):
+        raise UsageError(f"{cid} has {len(day)} graded answer(s) on {on}: --n 1 to {len(day)}")
+    target = day[n - 1]
+    if result_of(target) == result and (target.get("piece") or "") == piece:
+        raise UsageError(f"that answer is already {result}" + (f" (piece: {piece})" if piece else ""))
+    fix = {"date": H.today().isoformat(), "concept": cid, "on": on, "n": n, "was": result_of(target),
+           "result": result, "by": by, "why": why}
+    if piece:
+        fix["piece"] = piece
+    from . import ledger as LG
+    LG.append(tdir(cfg, slug) / "regrades.jsonl", fix, _check_regrade)
+    probs = rederive(cfg, slug)
+    if probs:
+        H.warn(f"warn: {len(probs)} log problem(s), state NOT replayed: `{H.PROG} rebuild {slug} --check`")
+    c = load_state(cfg, slug)["concepts"][cid]
+    told = (f"re-teach first ({c['reteach_piece']})" if c.get("reteach_piece")
+            else "re-teach first" if c.get("reteach") else f"next review {c.get('due') or 'not scheduled'}")
+    print(f"{cid}: the answer of {on} is now {result} (was {fix['was']}), the {by}'s correction; "
+          f"its log row stays as written → {badge(c)} (streak {c.get('streak', 0)}), {told}")
+    return fix
+
+
 def question_depth(cfg, slug, c: dict, mode: str) -> str:
     """The depth a question on this concept is asked at when none is given: the line's, rung's or
     topic's depth setting, else the mode's default (row_depth)."""
     return concept_setting(cfg, slug, c, "depth") or row_depth({"mode": mode})
 
 
-def taught(cfg, slug, concept, note="", quiet=False, depth="") -> dict:
+def wide_first(cfg, slug, cid) -> str:
+    """The idea a step down into `cid` leaves without its wide pass: its part-of parent, when one is
+    named and has no overview recorded ("" when none). Wide, then deep (ken-branch)."""
+    cons = load_state(cfg, slug)["concepts"]
+    parent = (cons.get(cid) or {}).get("part_of") or ""
+    return parent if parent in cons and not cons[parent].get("overviewed") else ""
+
+
+def taught_today(c: dict) -> bool:
+    """Taught today and its first cold recall not yet due: today is a teaching day for it, and a
+    quiz on it now is a repeat with no credit."""
+    today = H.today().isoformat()
+    return c.get("last_taught") == today and (c.get("due") or "") > today
+
+
+def taught(cfg, slug, concept, note="", quiet=False, depth="", overview=False) -> dict:
     """Record that a concept was taught today (mode teach). No credit, streak or schedule."""
     state = load_state(cfg, slug)
     cid = resolve_concept(state, concept)
-    earlier, damaged = read_log(cfg, slug)
+    earlier, damaged = history(cfg, slug)
     if damaged:
         raise NotEvaluable(f"{slug}: {len(damaged)} damaged log row(s) (first: {damaged[0]}); nothing recorded. "
                            f"Fix the line, or `{H.PROG} rebuild {slug} --skip-damaged`, then record again")
@@ -1024,6 +1368,8 @@ def taught(cfg, slug, concept, note="", quiet=False, depth="") -> dict:
         raise UsageError(f"--depth {depth!r} is not one of {', '.join(DEPTHS)}")
     row = {"date": H.today().isoformat(), "concept": cid, "result": "ok", "mode": "teach", "note": note or "",
            "depth": depth or question_depth(cfg, slug, state["concepts"][cid], "teach")}
+    if overview:
+        row["overview"] = True
     apply_row(state["concepts"][cid], row, exam_date(load_config(cfg, slug)))
     from . import ledger as LG
     LG.append(tdir(cfg, slug) / "log.jsonl", row, _check_row, verified=True)   # the log first; damage refused above

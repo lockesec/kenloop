@@ -23,7 +23,9 @@ evaluated says so and why. Learning comes first; a closing deadline still outran
 from __future__ import annotations
 
 import json
+import os
 import re
+from datetime import date
 
 from .career import ats
 from .career import demand as DM
@@ -117,7 +119,10 @@ def _rule_empty(c) -> None:
     tops = c.tops
     add = c.add
     # empty
-    if not roles and not tops and cfg.targets:
+    asked = any(e["event"] == "ask" for e in Q.read(cfg)[0])
+    if asked and not roles and not tops:
+        add("empty", "not fired", "no topics or roles yet, but a question is open")
+    elif not roles and not tops and cfg.targets:
         add("empty", "fired", "no topics and no roles", _take_in(cfg),
             "NOT EVALUABLE: nothing to work on yet (0 topic(s), 0 role(s))" + _KEYWORD_NOTE, complete=False)
     elif not roles and not tops:
@@ -140,7 +145,7 @@ def _rule_integrity(c) -> None:
     for t in tops:
         try:
             d, probs = L.audit(cfg, t)
-            h, _w = L.problems(cfg, t)
+            h, w = L.problems(cfg, t)
         except (NotEvaluable, UsageError) as e:
             bad.append((t, str(e), _cl("rebuild", t)))
             continue
@@ -210,13 +215,43 @@ def _rule_reviews(c) -> None:
             rank, why = 1, f"; bucket demand {demand}" + (" (upskill.json is stale; re-run jobs upskill)" if stale else "")
         else:
             rank, why = 2, ""
-        wanted.append((rank, -n_due, _mastered_pct(cfg, t), t, why))
+        reteach = sum(1 for _cid, x in L.due_list(cfg, t, today) if x.get("reteach"))
+        wanted.append((rank, -n_due, _mastered_pct(cfg, t), t, why, reteach))
     if wanted:
-        _r, nd, _p, t, why = sorted(wanted)[0]
+        _r, nd, _p, t, why, reteach = sorted(wanted)[0]
         add("reviews", "fired", f"{len(wanted)} topic(s) with reviews due", _cl("due", t),
-            f"{-nd} review(s) due in {t} (~{-2 * nd} min){why}")
+            f"{-nd} review(s) due in {t} (~{-2 * nd} min){why}"
+            + (f"; {reteach} of them missed last time: teach those again before asking them cold (`due` marks "
+               "them RE-TEACH FIRST)" if reteach else ""))
     else:
         add("reviews", "not fired", "no reviews are due")
+
+
+def _rule_recheck(c) -> None:
+    """A passed topic is off the schedule, so the reviews rule never sees it; its recall still fades.
+    The topic whose most concepts now read faded is offered for a re-check (grey is a number, not a
+    category: a cert passed months ago is a foundation, not something known today)."""
+    from .core import height as HT
+    wanted = []
+    for t in c.tops:
+        p = L.off_schedule(c.cfg, t)
+        if not p or (c.lane and L.lane_of(c.cfg, t) != c.lane) or (c.topic is not None and t != c.topic):
+            continue
+        try:
+            gone = HT.faded(c.cfg, t)
+        except NotEvaluable:
+            continue
+        if gone:
+            n = sum(1 for x in L.load_state(c.cfg, t)["concepts"].values() if x.get("tested", x.get("attempts")))
+            wanted.append((-len(gone), t, p, n))
+    if wanted:
+        k, t, p, n = sorted(wanted)[0]
+        c.add("recheck", "fired", f"{len(wanted)} passed topic(s) with faded recall", _cl("due", t),
+              f"{-k} of {n} concept(s) in {t} have faded since you passed it on {p} (predicted recall under 70%): "
+              f"re-check them before you build on them (`{H.PROG} settings {t} --keep-studying on` puts the topic "
+              "back on the schedule)")
+    else:
+        c.add("recheck", "not fired", "no passed topic reads faded")
 
 
 def _rule_onramp(c) -> None:
@@ -249,7 +284,7 @@ def _rule_question(c) -> None:
     # an open question nothing has followed up: a dialogue's, else a question with no rungs yet
     opened = []
     for t in active:
-        rows = [r for r in L.read_log(cfg, t)[0] if r.get("mode") == "dialogue"]
+        rows = [r for r in L.history(cfg, t)[0] if r.get("mode") == "dialogue"]
         cons = L.load_state(cfg, t)["concepts"]
         for i, r in enumerate(rows):
             for text in r.get("open", []):
@@ -309,7 +344,7 @@ def _rule_graduation(c) -> None:
             f"{-n} concept(s) in {t} passed every graduation gate; paste them under ## Held in facts.md, then re-run jobs check")
     else:
         add("graduation", "not fired", (f"{n_held} concept(s) passed every gate, all already in facts.md" if n_held
-                             else "no concept has passed all four graduation gates")
+                             else "no concept has passed every graduation gate")
             + (f"; {n_unwritable} mastered concept(s) cannot be written as a facts line (rename them; "
                "see `jobs graduate`)" if n_unwritable else ""))
 
@@ -338,7 +373,7 @@ def _rule_fresh(c) -> None:
     for t in active:
         bank = L.load_bank(cfg, t)
         cons = L.load_state(cfg, t)["concepts"]
-        n = sum(1 for cid, c in cons.items() if not c.get("attempts") and bank.get(cid))
+        n = sum(1 for cid, c in cons.items() if not L.studied(c) and bank.get(cid))
         if n:
             fresh.append((-n, t))
     if fresh:
@@ -358,17 +393,22 @@ def _rule_study(c) -> None:
     # then a piece of a concept, then by rung. It never moves credit, only what is asked next.
     # [next] intent_rank (default off): at the same kind, an `understand` idea before a `pass` one.
     by_intent = bool((cfg.raw.get("next") or {}).get("intent_rank", False))
-    ready, offers = [], 0
+    ready, offers, offers_damaged = [], 0, []
     for t in active:
         try:
             cons = L.load_state(cfg, t)["concepts"]
             g = SG.build(cfg, t, events)
             bank = L.load_bank(cfg, t)
-            offers += len(B.candidates(cfg, t))
+            cands, c_problems = B.candidates(cfg, t)
+            offers += len(cands)
+            if c_problems:
+                offers_damaged.append(t)
         except (NotEvaluable, UsageError):
             continue
         for i, n in enumerate(SG.frontier(g)):
-            kind = 0 if n.ladders else 1 if n.recall_missed else 2 if n.part_of in g.nodes else 3
+            if L.taught_today(cons.get(n.cid, {})):
+                continue                    # taught today: its first cold recall is tomorrow, not now
+            kind =0 if n.ladders else 1 if n.recall_missed else 2 if n.part_of in g.nodes else 3
             passing = by_intent and O.concept_setting(cfg, t, cons.get(n.cid, {}), "intent") == "pass"
             ready.append((kind, MK.RANK.get(n.mark, 2), passing, n.rung if n.rung is not None else 99, t, i, n,
                           bool(bank.get(n.cid))))
@@ -379,13 +419,28 @@ def _rule_study(c) -> None:
                else f"a piece of {n.part_of}" if kind == 2 else "ready: everything it rests on is climbed")
         if n.mark in ("problem", "fuzzy"):
             how += f"; you marked it {n.mark}"
-        argv = _cl("quiz", t, "--concept", n.cid, "--interactive") if banked else _cl("talk", t, n.cid)
-        add("study", "fired", f"{len(ready)} concept(s) ready to study" + (f"; {offers} branch offer(s) waiting "
-                                                                           "(`ken branch SLUG`)" if offers else ""),
-            argv, f"{n.cid} in {t}: {how}" + ("" if banked else " (no banked question: a dialogue first)"))
+        cc = L.load_state(cfg, t)["concepts"].get(n.cid, {})
+        if not (cc.get("taught") or cc.get("attempts")):
+            # never taught and never asked: it is taught first (ken-climb), never examined cold
+            argv, note = _cl("dive", t, n.cid), " (not taught yet: go over it first, then `taught`)"
+        elif banked:
+            argv, note = _cl("quiz", t, "--concept", n.cid, "--interactive"), ""
+        else:
+            argv, note = _cl("talk", t, n.cid), " (no banked question: a dialogue first)"
+        add("study", "fired", f"{len(ready)} concept(s) ready to study" + _offers_note(offers, offers_damaged),
+            argv, f"{n.cid} in {t}: {how}{note}")
     else:
         add("study", "not fired", "nothing on the study graph is ready and unclimbed"
-            + (f"; {offers} branch offer(s) waiting (`ken branch SLUG`)" if offers else ""))
+            + _offers_note(offers, offers_damaged))
+
+
+def _offers_note(offers: int, damaged: list) -> str:
+    """The branch offers waiting. A topic whose record is damaged may hide offers, so its count is
+    a floor and says so, never a plain number (and never silence on zero)."""
+    if damaged:
+        return (f"; at least {offers} branch offer(s) waiting, NOT EVALUABLE in {', '.join(damaged)} "
+                "(damaged record: `ken branch SLUG` names the line)")
+    return f"; {offers} branch offer(s) waiting (`ken branch SLUG`)" if offers else ""
 
 
 def _rule_seed(c) -> None:
@@ -435,8 +490,15 @@ def _rule_fallback(c) -> None:
         for e in out:
             if e["rule"] in JOB_RULES:
                 e.update(status="off", detail=f"focused on {topic}: job-search rules are off", argv=[], reason="")
-        add("fallback", "fired", "fallback", _cl("talk", topic),
-            f"nothing else is ripe in {topic}; go over a concept together", complete=False)
+        try:
+            cons = L.load_state(cfg, topic)["concepts"]
+        except (NotEvaluable, UsageError):
+            cons = {}
+        today = sorted(k for k, c in cons.items() if L.taught_today(c))
+        why = (f"taught today: {', '.join(today)} (first cold recall {cons[today[0]]['due']}); nothing else is "
+               f"ripe in {topic}: stop here, or go over another concept together" if today
+               else f"nothing else is ripe in {topic}; go over a concept together")
+        add("fallback", "fired", "fallback", _cl("talk", topic), why, complete=False)
     elif lane == "interest":
         for e in out:
             if e["rule"] in JOB_RULES:
@@ -464,7 +526,7 @@ def _rule_continue(c) -> None:
         return
     last = []
     for t in c.active:
-        rows = L.read_log(c.cfg, t)[0]
+        rows = L.history(c.cfg, t)[0]
         if rows:
             last.append((max(r["date"] for r in rows), t))
     if not last:
@@ -478,7 +540,7 @@ def _rule_continue(c) -> None:
 #: The rules seam: (name, function) in the order `next` evaluates them; the first that fires wins.
 #: A module adds a rule by declaring `rules() -> [(name, fn, after)]` (kenloop/modules.py); its
 #: function takes the same context and reports through `c.add`, and it never writes state.
-RULES = tuple((n, globals()[f"_rule_{n}"]) for n in ("empty", "integrity", "deadline", "reviews", "continue", "onramp",
+RULES = tuple((n, globals()[f"_rule_{n}"]) for n in ("empty", "integrity", "deadline", "reviews", "recheck", "continue", "onramp",
                                                      "question", "graduation", "role", "fresh", "study",
                                                      "seed", "score", "fallback"))
 
@@ -500,7 +562,10 @@ def evaluate(cfg, lane=None, topic=None) -> list:
     `lane` (career | interest) limits the study rules to that lane's topics; the interest lane
     also switches the job-search rules off."""
     c = _Ctx(cfg, lane, topic)
-    for _name, fn in ordered_rules():
+    for name, fn in ordered_rules():
+        if name in JOB_RULES and getattr(cfg, "career_error", ""):
+            c.add(name, "off", f"job-search settings not read: {cfg.career_error}")
+            continue
         fn(c)
     return c.out
 
@@ -523,6 +588,9 @@ def next_action(cfg, show_all=False, as_json=False, lane=None, topic=None, focus
         for e in evals:
             mark = {"fired": "*", "not fired": " ", "not evaluable": "?", "off": "-"}[e["status"]]
             print(f"{mark} {e['rule']:<11} {e['status']:13} {e['detail']}")
+    away = _away(cfg)
+    if away:
+        print(away)
     print(f"NEXT{' ' + lane if lane else ''}{' ' + topic if topic else ''}: "
           f"{' '.join(_q(a) for a in pick['argv'])}  — {pick['reason']}")
     if focus_label:
@@ -536,14 +604,37 @@ def next_action(cfg, show_all=False, as_json=False, lane=None, topic=None, focus
     return code
 
 
+def _away(cfg) -> str:
+    """After a long gap, one line that says so: a returning learner should start small, and the
+    record shows how long it has been."""
+    last = ""
+    for t in L.topics(cfg):
+        try:
+            last = max([last] + [r.get("date", "") for r in L.history(cfg, t)[0]])
+        except (NotEvaluable, UsageError):
+            continue
+    if not last:
+        return ""
+    days = (H.today() - date.fromisoformat(last)).days
+    if days < 45:
+        return ""
+    return f"welcome back: your last answer was {last}, {days // 30} month(s) ago. Start with the one below"
+
+
 def _q(a: str) -> str:
     return f'"{a}"' if (" " in a or ":" in a) else a
+
+
+ORPHAN = "no longer in syllabus.md"      # integrity.problems names a concept whose history lost its line
 
 
 def doctor(cfg, fix=False) -> int:
     """Worst wins: 3 drift > 2 not evaluable > 1 findings > 0 clean. `fix` adds the .gitattributes
     lines a declared ledger is missing (the one repair doctor makes; it never removes a line)."""
     code = OK
+    if cfg.home.is_dir() and not os.access(cfg.home, os.W_OK | os.X_OK):
+        print(f"NOT EVALUABLE {cfg.home} is read-only: nothing can be recorded, so no study command would work")
+        code = NOT_EVALUABLE
     ga = cfg.home / ".gitattributes"
     if ga.exists():                  # a home kept in git: every declared ledger must merge line by line
         text = H.read_text(ga, ".gitattributes")
@@ -566,8 +657,12 @@ def doctor(cfg, fix=False) -> int:
     except NotEvaluable as e:
         print(f"NOT EVALUABLE {e}")
         code = max(code, NOT_EVALUABLE)
-    n_roles = 0
+    n_roles, stale = 0, []
     roles, damaged = R.scan(cfg)
+    if getattr(cfg, "career_error", ""):       # the job search's settings were not read: none of it is judged
+        print(f"NOT EVALUABLE {cfg.career_error}; the job-search checks are skipped until it is fixed")
+        code = max(code, NOT_EVALUABLE)
+        roles, damaged = [], []
     for p in damaged:
         print(f"NOT EVALUABLE damaged role file: {p}")
         code = max(code, NOT_EVALUABLE)
@@ -595,9 +690,12 @@ def doctor(cfg, fix=False) -> int:
             print(f"FINDING {s}: meta coverage {m.get('coverage_pct')} != coverage.json {cov['pct']}")
             code = max(code, FINDINGS)
         elif J.coverage_stale(cfg, s, cov):
-            print(f"FINDING {s}: coverage is stale (posting, resume, facts or lexicon changed); "
-                  f"`{H.PROG} jobs check {s}`")
+            stale.append(s)                  # one finding for all of them, after the loop (it was 202 lines)
             code = max(code, FINDINGS)
+    if stale:
+        shown = ", ".join(stale[:5]) + (f" and {len(stale) - 5} more" if len(stale) > 5 else "")
+        print(f"FINDING coverage is stale for {len(stale)} role(s) (posting, resume, facts or lexicon changed): "
+              f"{shown}; re-run `{H.PROG} jobs check <role>` for the ones you are pursuing")
     facts, facts_err = "", ""
     try:
         facts = F.read(cfg)
@@ -610,6 +708,11 @@ def doctor(cfg, fix=False) -> int:
     if facts_err:
         print(f"NOT EVALUABLE {facts_err}")
         code = max(code, NOT_EVALUABLE)
+    else:
+        # a hint, not a finding: a wrap is often just a long sentence; it changes no exit code
+        for no, before, after in F.held_wraps(facts):
+            print(f"hint: facts.md line {no}: an item under ## Held wraps between {before!r} and {after!r}; a "
+                  f"term is matched on one line only, so a term split there is not held (join the line)")
     scanned = set()
     for s, m in roles:
         if not (cfg.roles / s / "jd.txt").exists():
@@ -676,7 +779,7 @@ def doctor(cfg, fix=False) -> int:
     for t in L.topics(cfg):
         n_topics += 1
         try:
-            h, _w = L.problems(cfg, t)
+            h, w = L.problems(cfg, t)
             dr, probs = L.audit(cfg, t)
         except (NotEvaluable, UsageError) as e:
             print(f"NOT EVALUABLE {t}: {e}")
@@ -685,11 +788,17 @@ def doctor(cfg, fix=False) -> int:
         if probs:
             print(f"NOT EVALUABLE {t}: {len(probs)} log problem(s): {probs[0]}")
             code = max(code, NOT_EVALUABLE)
-        for x in h:
+        for x in h + [x for x in w if ORPHAN in x]:     # history a learner's answers rest on, now unread
             print(f"FINDING {x}")
             code = max(code, FINDINGS)
         if dr:
             print(f"DRIFT {t}: {len(dr)} concept(s); `{H.PROG} rebuild {t} --check`")
+            code = max(code, DRIFT)
+        lost = L.lost_rows(cfg, t)
+        if lost:                      # rows are only appended: fewer means rows were removed by hand
+            print(f"DRIFT {t}: its log holds {lost} row(s) fewer than it once did (removed by hand?); "
+                  f"`{H.PROG} regrade` corrects an answer without removing it; if it was meant, "
+                  f"`{H.PROG} rebuild {t} --accept-shorter`")
             code = max(code, DRIFT)
     for p in Q.read(cfg)[1]:
         print(f"NOT EVALUABLE {p}")
@@ -697,23 +806,36 @@ def doctor(cfg, fix=False) -> int:
     if facts and not facts_err:
         for w in G.held_vs_study(cfg, facts):
             H.warn(f"warn: {w}")
-    try:
-        _d, stale = DM.load(cfg)
-        if stale:
-            H.warn(f"warn: {cfg.upskill.name} is stale; re-run `{H.PROG} jobs upskill`")
-    except NotEvaluable as e:
-        H.warn(f"warn: {e}")
+    if roles:                         # the job search's demand file: only a home with roles has one to read
+        try:
+            _d, stale = DM.load(cfg)
+            if stale:
+                H.warn(f"warn: {cfg.upskill.name} is stale; re-run `{H.PROG} jobs upskill`")
+        except NotEvaluable as e:
+            H.warn(f"warn: {e}")
     from . import modules
     levels = {"FINDING": FINDINGS, "NOT EVALUABLE": NOT_EVALUABLE, "DRIFT": DRIFT}
-    for _name, check in modules.doctors():          # the doctor seam: each module checks its own data
-        for level, text in check(cfg):
+    for name, check in modules.doctors():          # the doctor seam: each module checks its own data
+        try:
+            found = check(cfg)
+        except NotEvaluable as e:                    # a strict ledger refused: say which, check the rest
+            found = [("NOT EVALUABLE", f"{name}: {e}")]
+        for level, text in found:
             print(f"{level} {text}")
             code = max(code, levels[level])
+    for w in sorted(LG._NEWER_SAID):        # rows every read above kept but could not credit
+        print(f"FINDING {w}: a value this ken does not know (a newer ken's row?); kept, not read as evidence: upgrade ken")
+        code = max(code, FINDINGS)
+    newer_format = H.format_of(cfg.home)
+    if newer_format and newer_format > H.FORMAT:
+        print(f"FINDING this home was written by a newer ken (data format {newer_format}; this ken reads "
+              f"{H.FORMAT}): what it does not know is not read; upgrade ken")
+        code = max(code, FINDINGS)
     if not n_roles and not n_topics and code == OK:
         what = (f"{len(roles)} role(s), none with a posting, and no topics" if roles else "0 topic(s), 0 role(s)")
         print(f"NOT EVALUABLE nothing to check: {what} in {cfg.home}; "
               "a home with nothing in it is not a clean one")
         return NOT_EVALUABLE
-    print(f"checked {n_roles} role(s) with a posting, {n_topics} topic(s)")
+    print(f"checked {n_roles} role(s) with a posting, {n_topics} topic(s)" if roles else f"checked {n_topics} topic(s)")
     print({OK: "CLEAN", FINDINGS: "FINDINGS", NOT_EVALUABLE: "NOT EVALUABLE", DRIFT: "DRIFT"}[code])
     return code

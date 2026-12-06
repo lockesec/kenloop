@@ -42,6 +42,7 @@ class Node:
     elsewhere: list = field(default_factory=list)    # (topic/cid, climbed) in OTHER topics marked `before:<this topic>/<cid>`
     ladders: list = field(default_factory=list)      # (ask id, position, cids below it on that ladder)
     noted: bool = False                               # a foundations note exists
+    taught: bool = False                              # taught at least once (ken taught)
     suspect: tuple = ()                               # (piece, date) when a piece broke since it was right
     recall_missed: tuple = ()                         # (whole, date): missed in the latest recall of its whole
     mark: str = ""                                    # how it feels to you (core/marks.py): never credit
@@ -71,7 +72,7 @@ def build(cfg, slug, asks=None) -> Topic:
     for cid, c in cons.items():
         nodes[cid] = Node(slug, cid, c.get("name", cid), L.badge(c),
                           O.rung_of(c, path) if path else None, c.get("part_of", "") or "",
-                          noted=O._note(cfg, slug, cid).is_file())
+                          noted=O._note(cfg, slug, cid).is_file(), taught=bool(c.get("taught")))
     for cid, c in cons.items():
         whole, target = c.get("part_of"), c.get("before")
         if whole in nodes and whole != cid:
@@ -132,7 +133,7 @@ def waits(t: Topic, n: Node) -> list:
         if open_below:
             out.append(f"rung {pos} of {qid}: climb {', '.join(open_below[:3])} first")
     if (t.start is not None and n.rung is not None and n.rung > t.start
-            and n.badge == "new" and not n.noted):
+            and n.badge == "new" and not n.noted and not n.taught):
         out.append(f"rung {n.rung} ({t.path[n.rung]}) is above your start (rung {t.start}): taught first")
     return out
 

@@ -46,7 +46,6 @@ EXPERIENCE_WEAKENERS = ("limited", "little", "minimal", "lack of", "lacking", "w
 _NOUN_ALT = "|".join(EXPERIENCE_NOUNS)
 _WEAK_ALT = "|".join(EXPERIENCE_WEAKENERS)
 
-_JOIN = r"[ /\-\u2010-\u2015\u2212]"           # a space or a joiner: "machine learning", "machine-learning"
 _JOINER_ONLY = r"[/\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]"
 
 
@@ -121,7 +120,6 @@ _FAMILIES = (
      r"\b(from|via|through) (a |an |the |my |online )*(course|tutorial|class|bootcamp|video|book)s?\b"),
 )
 QUALIFIER_FAMILIES = tuple((label, example) for label, example, _p in _FAMILIES)
-QUALIFIER_RE = re.compile("|".join(f"(?:{p})" for _l, _e, p in _FAMILIES), re.IGNORECASE)
 # the same patterns are all lower-case; matching them on lower-cased text without the
 # IGNORECASE flag is about a third faster on a large sheet
 _QUALIFIER_LOWER = re.compile("|".join(f"(?:{p})" for _l, _e, p in _FAMILIES))
@@ -366,7 +364,7 @@ for _src in (
     ("αaοoρpυuνvιiκKχxΑAΒBΕEΖZΗHΙI"
      "ΚKΜMΝNΟOΡPΤTΥYΧX"),
     # Armenian
-    ("օoսuցgոnհhՕOՍUՏTՕOհh"),
+    ("օoսuցgոnհhՕOՍUՏT"),
     # Greek lunate sigma, Cherokee capitals drawn like a Latin capital, the Cyrillic palochka, lower-case
     # Cyrillic letters that are standard confusables of a lower-case Latin letter, and o with stroke
     ("ϲcϹCᎠDᎡRᎢTᎩYᎪAᎫJᎬEᎳWᎷMᎻHᏀG"
@@ -926,10 +924,6 @@ def qualified_blocks(term: str, facts: str) -> list:
     return [b for b in blocks(facts) if b.held and b.qualified and token_in(term, b.norm)]
 
 
-def qualified_in_held(term: str, facts: str) -> list:
-    return [b.text for b in qualified_blocks(term, facts)]
-
-
 def contradiction_blocks(facts: str) -> list:
     """Every block under `## Held` that is qualified (headings excepted)."""
     return [b for b in blocks(facts) if b.held and b.qualified and not b.heading]
@@ -972,6 +966,42 @@ def explain(term: str, facts: str) -> str:
 
 NO_HELD_MSG = ("{path} has no '## Held' section: add a level-2 heading '## Held' (any case) and list "
                "under it only the skills you hold; anything outside it counts as not held")
+
+
+def held_wraps(facts: str) -> list:
+    """[(line, last word before the break, first word after it)] for each line break INSIDE one
+    item under ## Held. A term is matched within one line, never across a wrap (pinned by
+    test_a_hard_wrapped_line_break_inside_one_item_is_not_a_join_either), so "Microsoft" /
+    "365" holds neither "Microsoft 365" nor anything else across the break.
+    Comments and fenced code are not text, so they never count as a wrap."""
+    out, held_level, prev, prev_no = [], 0, None, 0
+    for no, line, _struck, _hid, _kind, _opened in _visible(facts or "")[0]:
+        if _SETEXT.match(line) and prev is not None and not _BLOCK_START.match(prev) and not _NO_SETEXT.match(prev):
+            # "Title\n----" is a heading, as _analyse reads it: the title line is not an item's
+            # wrap, and the underline is no word (it was reported as a wrap)
+            out = [x for x in out if x[0] != prev_no]
+            line = ("# " if line.strip().startswith("=") else "## ") + prev.strip()
+        elif _THEMATIC.match(line):
+            prev = None               # a rule ends a paragraph; it is never part of one
+            continue
+        h = _HEADING.match(line)
+        if h:
+            level = len(h.group(1))
+            if _is_held_heading(line):
+                held_level = level
+            elif held_level and level <= held_level:
+                held_level = 0
+            prev = None
+            continue
+        if not line.strip():
+            prev = None
+            continue
+        if held_level and prev is not None and not _BLOCK_START.match(line):
+            words_before, words_after = prev.split(), line.split()
+            if words_before and words_after:
+                out.append((no, words_before[-1], words_after[0]))
+        prev, prev_no = line, no
+    return out
 
 
 def no_held_message(path: str, sheet: Sheet) -> str:

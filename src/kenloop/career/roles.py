@@ -8,6 +8,8 @@ extra, a role you passed on counts nothing.
 """
 from __future__ import annotations
 
+import re
+
 from ..core import home as H
 from ..core.errors import NotEvaluable, UsageError
 from ..core.names import slugify  # noqa: F401  (R.slugify, used by jobs and loop)
@@ -26,8 +28,36 @@ TEXT_KEYS = ("company", "role", "board", "org", "job_id", "source_url", "locatio
 POSTING_KEYS = ("company", "role", "board", "org", "job_id", "source_url", "location", "salary")
 
 
-def role_slug(company: str, role: str) -> str:
-    return slugify(f"{company}-{role}")
+def md_cell(text) -> str:
+    """Text from a posting or a board, safe inside a markdown table cell: one line, `|` escaped, and no
+    markup that could open a link or an image."""
+    t = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text if text is not None else ""))
+    return re.sub(r"([|\\\[\]<>`])", r"\\\1", t).strip()
+
+
+def md_link(label, url) -> str:
+    """[label](url) only for an http(s) URL with no space or parenthesis; anything else is the label alone
+    (a javascript: or data: link in a board's field became a clickable link in the digest)."""
+    u = str(url or "")
+    if re.fullmatch(r"https?://[A-Za-z0-9._~:/?#@!$&+,;=%-]+", u, re.I):    # no | ( ) [ ] ` * \\ or controls
+        return f"[{md_cell(label)}]({u})"
+    return md_cell(label)
+
+
+SLUG_MAX = 100       # core.names.SAFE_NAME: a role's directory name is at most 100 characters
+
+
+def role_slug(company: str, role: str, suffix: str = "") -> str:
+    """company-role[-suffix], at most SLUG_MAX characters INCLUDING the suffix: a long title is cut and
+    a short hash of the whole keeps two cut titles apart (a 200-character title could not be taken in,
+    and the -ext_id added for a second posting of one title pushed others over)."""
+    import hashlib
+    base = slugify(f"{company}-{role}")
+    tail = f"-{slugify(suffix)[:40].strip('-._')}" if suffix and slugify(suffix) else ""
+    if len(base) + len(tail) <= SLUG_MAX:
+        return base + tail
+    h = hashlib.sha256(base.encode()).hexdigest()[:8]
+    return base[:SLUG_MAX - len(tail) - 9].rstrip("-._") + "-" + h + tail
 
 
 def role_dir(cfg, slug: str):

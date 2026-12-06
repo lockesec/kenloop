@@ -94,13 +94,17 @@ def ridge_fraction(days: int) -> float:
     return min(0.40, max(0.05, f))
 
 
-def exam_clamp(interval: int, exam: _dt.date | None, today: _dt.date) -> tuple:
+def exam_clamp(interval: int, exam: _dt.date | None, today: _dt.date, stability: float | None = None) -> tuple:
     """(interval, reason). Never lengthens an interval; no exam, or an exam
-    today or past, is the identity."""
+    today or past, is the identity. Given the concept's stability, a concept whose predicted
+    recall on the exam day is still at or above DESIRED_RETENTION is not pulled in: reviewing it
+    every few days before the exam spends the learner's time on what will hold."""
     if exam is None:
         return interval, ""
     days = (exam - today).days
     if days <= 0:
+        return interval, ""
+    if stability and retrievability(stability, days) >= DESIRED_RETENTION:
         return interval, ""
     ridge = max(1, round(ridge_fraction(days) * days))
     before = max(1, days - 1)
@@ -110,15 +114,25 @@ def exam_clamp(interval: int, exam: _dt.date | None, today: _dt.date) -> tuple:
     return capped, ("pre-exam" if before < ridge else "ridgeline")
 
 
+def last_review(c: dict) -> _dt.date | None:
+    """The day of the concept's last scheduled review, or None when it was never scheduled. Kept as
+    `last_review` by update(); state written before it was kept falls back to due - interval until
+    `ken rebuild` (a teaching moves `due` without `interval`, so due - interval was a
+    day that never happened, and a re-taught miss then read as reviewed today)."""
+    if c.get("last_review"):
+        return _dt.date.fromisoformat(c["last_review"])
+    if c.get("due") and c.get("interval"):
+        return _dt.date.fromisoformat(c["due"]) - _dt.timedelta(days=int(c["interval"]))
+    return None
+
+
 def update(c: dict, g: int, today: _dt.date, exam: _dt.date | None = None) -> None:
     """Schedule concept `c` after a review graded `g` on `today`."""
     s, d = c.get("stability"), c.get("difficulty")
     if not s or not d:
         s2, d2 = initial_stability(g), initial_difficulty(g)
     else:
-        prev = None
-        if c.get("due") and c.get("interval"):
-            prev = _dt.date.fromisoformat(c["due"]) - _dt.timedelta(days=int(c["interval"]))
+        prev = last_review(c)
         t = (today - prev).days if prev else 1
         if t < 1:
             s2 = short_term_stability(s, g)
@@ -128,10 +142,11 @@ def update(c: dict, g: int, today: _dt.date, exam: _dt.date | None = None) -> No
             s2 = recall_stability(d, s, retrievability(s, t), g)
         d2 = next_difficulty(d, g)
     interval = 1 if g == AGAIN else next_interval(s2)
-    interval, why = exam_clamp(interval, exam, today)
+    interval, why = exam_clamp(interval, exam, today, s2)
     c["stability"], c["difficulty"] = round(s2, 4), round(d2, 4)
     c["interval"] = interval
     c["due"] = (today + _dt.timedelta(days=interval)).isoformat()
+    c["last_review"] = today.isoformat()
     if why:
         c["exam_clamp"] = why
     else:

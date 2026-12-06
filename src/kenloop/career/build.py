@@ -7,10 +7,11 @@ no text inside the bottom margin. Missing tools are NOT EVALUABLE, never a pass.
 PDFs live in one folder per role under ``[build] pdf_root`` (default ``pdf``),
 filed by whether the employer has them:
 
-- ``sent/<slug>``  applied, interviewing, offer, rejected: the record of what was
-  submitted. ``build`` refuses to write here, and nothing overwrites it.
+- ``sent/<slug>``  applied, interviewing, offer, rejected, and any role that was applied to and
+  later closed or passed: the record of what was submitted. ``build`` refuses to write here, and
+  nothing overwrites it.
 - ``ready/<slug>`` everything not sent yet.
-- ``old/<slug>``   roles that ended without sending (passed, closed).
+- ``old/<slug>``   roles that ended without sending (passed or closed, never applied).
 
 ``jobs status`` moves the folder when the role crosses a line.
 """
@@ -23,6 +24,7 @@ import unicodedata
 from pathlib import Path
 
 from ..core.errors import FINDINGS, NOT_EVALUABLE, OK, NotEvaluable, Refused, UsageError
+from . import ats
 from . import roles as R
 
 SENT_STATES = frozenset({"applied", "interviewing", "offer", "rejected"})
@@ -34,8 +36,16 @@ BOTTOM_MARGIN_PT = 18.0     # 0.25in, the print-safe floor
 MARGIN_SLACK_PT = 2.0
 
 
-def bucket(status: str) -> str:
-    return "sent" if status in SENT_STATES else "old" if status in OLD_STATES else "ready"
+def bucket(status: str, applied: bool = False) -> str:
+    """sent: the employer has the PDFs (a sent status, or the role was applied to and later closed,
+    passed or rejected); old: ended without sending; ready: everything else."""
+    if status in SENT_STATES or applied:
+        return "sent"
+    return "old" if status in OLD_STATES else "ready"
+
+
+def was_sent(meta: dict, status: str = "") -> bool:
+    return (status or meta.get("status", "")) in SENT_STATES or bool(meta.get("applied"))
 
 
 def pdf_root(cfg) -> Path:
@@ -73,7 +83,7 @@ def plan_move(cfg, slug: str, meta: dict, status: str):
     src = _abs(cfg, cur)
     if not src.is_dir():
         return None
-    dest = pdf_root(cfg) / bucket(status) / slug
+    dest = pdf_root(cfg) / bucket(status, bool(meta.get("applied")) or status == "applied") / slug
     if src.resolve() == dest.resolve():
         return None
     if dest.exists():
@@ -92,17 +102,9 @@ def do_move(cfg, meta: dict, move) -> str:
 
 # --- the checks (pure: text in, findings out) ---------------------------------
 
-def expand_inputs(tex: Path, depth: int = 0) -> str:
-    """The .tex source with every \\input{...} inlined (relative to the file's folder)."""
-    text = tex.read_text(encoding="utf-8")
-    if depth > 5:
-        return text
-
-    def sub(m: re.Match) -> str:
-        name = m.group(1)
-        f = tex.parent / (name if name.endswith(".tex") else name + ".tex")
-        return expand_inputs(f, depth + 1) if f.exists() else ""
-    return re.sub(r"\\input\{([^}]+)\}", sub, text)
+def expand_inputs(tex: Path) -> str:
+    """The .tex source with every \\input{...} inlined (the one implementation is ats.expand_tex)."""
+    return ats.expand_tex(tex)[0]
 
 
 def _plain_words(tex: str) -> list:
@@ -204,8 +206,19 @@ def find_tool(name: str):
     return str(local) if local.exists() else None
 
 
+RUN_TIMEOUT = 300    # seconds for one tool run: a hung TeX or pdf tool must not hang the command
+
+
 def _run(argv) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, check=False)
+    """One tool run; a run that hangs past RUN_TIMEOUT or cannot start comes back as a failed run (exit
+    -1 with the cause), never a crash. Output is read as UTF-8, bad bytes replaced."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              check=False, timeout=RUN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, -1, "", f"{Path(argv[0]).name} ran past {RUN_TIMEOUT}s and was stopped")
+    except OSError as e:
+        return subprocess.CompletedProcess(argv, -1, "", f"{Path(argv[0]).name} could not run: {e}")
 
 
 def sources(cfg, slug: str, meta: dict, resume=None, cover=None) -> tuple:
@@ -225,6 +238,8 @@ def sources(cfg, slug: str, meta: dict, resume=None, cover=None) -> tuple:
         raise UsageError(f"{slug}: resume {rel} does not exist")
     if cover:
         cp = _abs(cfg, cover)
+        if cp.suffix != ".tex":
+            raise UsageError(f"{slug}: build compiles LaTeX; {cover} is not a .tex file")
         if not cp.is_file():
             raise UsageError(f"{slug}: cover letter {cover} does not exist")
         return rp, cp
@@ -238,7 +253,7 @@ def sources(cfg, slug: str, meta: dict, resume=None, cover=None) -> tuple:
 def build(cfg, slug: str, resume=None, cover=None, outdir=None, run=_run, tool=find_tool) -> int:
     meta = R.load(cfg, slug)
     status = meta.get("status", "")
-    if outdir is None and status in SENT_STATES:
+    if outdir is None and was_sent(meta, status):
         raise Refused(f"{slug} is {status}: {meta.get('pdf_dir') or 'its sent folder'} is the record of what "
                          "was sent and is not rebuilt (pass --outdir to build a copy elsewhere)")
     rp, cp = sources(cfg, slug, meta, resume, cover)
@@ -253,9 +268,15 @@ def build(cfg, slug: str, resume=None, cover=None, outdir=None, run=_run, tool=f
         move = plan_move(cfg, slug, meta, status)
         if move:
             do_move(cfg, meta, move)
-        out = _abs(cfg, meta["pdf_dir"]) if meta.get("pdf_dir") else pdf_root(cfg) / bucket(status) / slug
+        out = _abs(cfg, meta["pdf_dir"]) if meta.get("pdf_dir") else pdf_root(cfg) / bucket(status, was_sent(meta, status)) / slug
     out.mkdir(parents=True, exist_ok=True)
     findings = []
+    from . import jobs as J                  # lazy: jobs imports build lazily too
+    reasons, unpinned = J.score_drift(cfg, slug, meta)
+    if reasons:                              # the PDFs may be tailored to a job that no longer exists
+        findings.append(f"RESCORE: {'; '.join(reasons)}: {J.rescore_hint(slug)}")
+    elif unpinned:
+        print(f"  score pin NOT EVALUABLE: {unpinned}")
     for src in [rp] + ([cp] if cp else []):
         r = run([tools["tectonic"], "-X", "compile", str(src), "--outdir", str(out)])
         pdf = out / (src.stem + ".pdf")
@@ -264,10 +285,18 @@ def build(cfg, slug: str, resume=None, cover=None, outdir=None, run=_run, tool=f
                             f"{(r.stderr or r.stdout or '').strip()[-300:]}")
             print(f"  {show(cfg, pdf)}: not built")
             continue
-        m = re.search(r"^Pages:\s+(\d+)", run([tools["pdfinfo"], str(pdf)]).stdout or "", re.M)
+        info, lay, box = (run([tools["pdfinfo"], str(pdf)]), run([tools["pdftotext"], "-layout", str(pdf), "-"]),
+                          run([tools["pdftotext"], "-bbox", str(pdf), "-"]))
+        broke = [f"{n} exit {x.returncode}: {(x.stderr or '').strip()[-200:]}"
+                 for n, x in (("pdfinfo", info), ("pdftotext -layout", lay), ("pdftotext -bbox", box)) if x.returncode]
+        if broke:                     # an empty reading from a failed tool is not "0 pages, nothing wrong"
+            findings.append(f"{src.name}: the PDF could not be read, so it was not checked ({'; '.join(broke)})")
+            print(f"  {show(cfg, pdf)}: built, NOT checked")
+            continue
+        m = re.search(r"^Pages:\s+(\d+)", info.stdout or "", re.M)
         pages = int(m.group(1)) if m else None
-        text = run([tools["pdftotext"], "-layout", str(pdf), "-"]).stdout or ""
-        bbox = run([tools["pdftotext"], "-bbox", str(pdf), "-"]).stdout or ""
+        text = lay.stdout or ""
+        bbox = box.stdout or ""
         source = expand_inputs(src)
         verdict, f = judge(src.name, source, pages, text, bbox)
         findings += f

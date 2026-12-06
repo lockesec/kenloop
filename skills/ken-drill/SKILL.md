@@ -11,7 +11,7 @@ answer, one scored attempt per concept per day, true/false safety). The pieces:
 
 - What to ask: `ken due <topic>` or `ken quiz <topic>`; weak first: `ken quiz <topic> --weak`.
 - Record each answer as it happens:
-  `ken record <topic> <concept> ok|partial|miss --qtype recall|applied|edge|comparison|debugging --confidence low|med|high [--hint-depth N]`.
+  `ken record <topic> <concept> ok|partial|miss --qtype recall|applied|edge|comparison|debugging|pbq --confidence low|med|high [--hint-depth N]`.
 - Bank a good question you asked off the record: `ken bank <topic> <concept> --q "..." --a "..." --ref "..."`.
 - After a block: `ken misconceptions <topic>` and `ken calibration <topic>`.
 - `--mode diagnose` for a first sweep that finds where they are, not credit.

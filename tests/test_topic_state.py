@@ -177,14 +177,20 @@ def test_placeholder_argv_is_marked(cfg, home, capsys):
     assert d["rule"] == "score" and d["argv_complete"] is False
 
 
-def test_a_back_dated_record_leaves_no_drift(cfg, home):
+def test_a_clock_moved_back_refuses_to_record_past_a_row_from_the_future(cfg, home):
+    """A row dated after today (the clock was wrong when it was written) is never read as fresh
+    evidence: it is damage, named, and nothing is appended
+    past it until the date is fixed or the clock is right again."""
     L.plan(cfg, "t", outlets=("career",))
     (home / "topics" / "t" / "syllabus.md").write_text("## Concepts\n- d :: c :: x\n")
     L.sync(cfg, "t", quiet=True)
     os.environ["KENLOOP_TODAY"] = "2030-03-05"
     L.record(cfg, "t", "d:c", "ok", quiet=True)
     os.environ["KENLOOP_TODAY"] = "2030-03-03"
-    L.record(cfg, "t", "d:c", "miss", quiet=True)
+    with pytest.raises(NotEvaluable, match="after today"):
+        L.record(cfg, "t", "d:c", "miss", quiet=True)
+    assert "after today" in L.audit(cfg, "t")[1][0]
+    os.environ["KENLOOP_TODAY"] = "2030-03-05"
     assert L.audit(cfg, "t") == ([], [])
 
 

@@ -63,7 +63,8 @@ record nothing against them, and log it on yourself (`ken gap`). Prepared but st
 
 ## Close (one minute)
 
-Three things that matter, from memory; you correct; the one still fuzzy; how much they learned (1-5
+Three things that matter, from memory: say it is their own view with no right answer, and that you
+compare it with yours afterwards (a learner once asked whether it was subjective); you correct; the one still fuzzy; how much they learned (1-5
 or their words). `ken close <topic> --three ".." --fuzzy ".." --perceived 4 --chunks 6 --acts 5 --why 3
 --what 1`; the fuzzy one opens the next session. Then the printouts: add the session to
-`print/reference-sheet.md`, write `print/session-<date>.md` (`ken print <topic> --scaffold`), `ken print --pdf`.
+`print/reference-sheet.md`, write `print/session-<date>.md` (`ken print <topic> --scaffold session`, prefilled; `--subject S` for a second sitting), `ken print <topic> --pdf`. A detour stays where it happened, in `:::branch` (`ken-branch`).

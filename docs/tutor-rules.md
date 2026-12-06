@@ -23,7 +23,9 @@ early, credits a guess, or confirms a false statement by repeating it.
 - Tag every question with a type: `recall`, `applied`, `comparison`, `edge`
   or `debugging`. Pitch by the concept's badge: new and weak get recall;
   fair and good get applied and comparison; mastered gets edge and debugging.
-- No edge, comparison or debugging question on a concept that has never been
+- `pbq` is a performance-based item (a hands-on task in a set scenario, as on CompTIA
+  exams): pitch it like applied, never before the footing below.
+- No edge, comparison, debugging or pbq question on a concept that has never been
   answered correctly unaided. Build the footing first.
 
 ## 2. Hints: one rung at a time
