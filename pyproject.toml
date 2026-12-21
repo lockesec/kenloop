@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kenloop"
-version = "0.2.0"
+version = "0.3.0"
 description = "Do you ken? A study tool that grows with you: an AI assistant teaches, its memory carries context, and kenloop keeps an honest record of what you can answer on your own."
 readme = "README.md"
 license = "Apache-2.0"
@@ -46,3 +46,12 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 130
+
+[tool.ruff.lint]
+# ruff's defaults (pyflakes F, and the pycodestyle E4/E7/E9 errors). Import sorting (I) is left off on
+# purpose: some modules register a provider when imported, so their order is behaviour.
+extend-select = ["E501"]   # the line-length above, held (ruff's defaults leave it unchecked)

@@ -15,7 +15,7 @@ from kenloop.core import integrity as I
 from kenloop.core import learn as L
 from kenloop.core.errors import UsageError
 
-from conftest import rows, run
+from conftest import at, make_topic, rows, run
 
 
 @pytest.fixture
@@ -118,3 +118,41 @@ def test_the_cli_verb(t, capsys):
     code, out = run(t, "regrade", "t", "d:c0", "ok", "--why", "asked for the rule", "--by", "learner",
                     capsys=capsys)
     assert code == 0 and "now ok (was partial)" in out.out
+
+
+# --- regrade dates, guesses and legacy rows ----------------------------------------------------------
+
+def test_regrade_on_a_date_that_does_not_exist_is_a_usage_error_not_a_crash(cfg, home, monkeypatch, capsys):
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    at(monkeypatch, "2030-01-01")
+    L.record(cfg, "net", "a:one", "ok", quiet=True)
+    code, out = run(home, "regrade", "net", "a:one", "miss", "--why", "w", "--on", "2030-02-30", capsys=capsys)
+    assert code == 64 and "internal error" not in out.err and "not a date" in out.err
+
+
+def test_a_guess_stays_a_guess_after_two_regrades(cfg, home, monkeypatch):
+    """Ok(guess) -> miss -> ok lost the guess, so the guessed answer read unaided."""
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    at(monkeypatch, "2030-01-01")
+    L.record(cfg, "net", "a:one", "ok", guess=True, quiet=True)
+    L.regrade(cfg, "net", "a:one", "miss", "w")
+    L.regrade(cfg, "net", "a:one", "ok", "w")
+    row = [r for r in L.read_log(cfg, "net")[0] if r.get("concept") == "a:one"][-1]
+    assert row["result"] == "ok" and row["guess"] is True
+
+
+def test_a_legacy_row_without_result_regrades_from_what_it_was(cfg, home, monkeypatch):
+    import json
+    import pytest
+    from kenloop.core.errors import UsageError
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    log = home / "topics" / "net" / "log.jsonl"
+    with open(log, "a") as f:
+        f.write(json.dumps({"date": "2030-01-01", "concept": "a:one", "correct": False}) + "\n")
+    run(home, "rebuild", "net")
+    at(monkeypatch, "2030-01-02")
+    with pytest.raises(UsageError, match="already miss"):
+        L.regrade(cfg, "net", "a:one", "miss", "w", on="2030-01-01")
+    fix = L.regrade(cfg, "net", "a:one", "ok", "w", on="2030-01-01")
+    assert fix["was"] == "miss"
+

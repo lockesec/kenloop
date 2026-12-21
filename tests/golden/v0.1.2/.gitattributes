@@ -1,0 +1,13 @@
+topics/*/log.jsonl merge=union
+topics/*/placement.jsonl merge=union
+topics/*/recall.jsonl merge=union
+topics/*/renames.jsonl merge=union
+topics/*/promotions.jsonl merge=union
+topics/*/marks.jsonl merge=union
+asks.jsonl merge=union
+branches.jsonl merge=union
+scouts.jsonl merge=union
+sessions.jsonl merge=union
+tutor_gaps.jsonl merge=union
+focus.jsonl merge=union
+trail.jsonl merge=union

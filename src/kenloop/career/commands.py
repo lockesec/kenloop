@@ -5,11 +5,13 @@ from __future__ import annotations
 import sys
 
 from ..core import home as H
+from ..core import text as TX
 from ..core.errors import OK, NotEvaluable, UsageError
 from . import graduate as G
 from . import jobs as J
 from . import seed as SD
 from . import sources as S
+from .next_rules import rules  # noqa: F401  (the rules seam: kenloop.modules.rules)
 
 
 def _graduate(cfg, ns) -> int:
@@ -17,7 +19,7 @@ def _graduate(cfg, ns) -> int:
 
 
 def _gaps(cfg, ns) -> int:
-    return SD.gaps(cfg)
+    return SD.gaps(cfg, ns.json)
 
 
 def _read_jd(arg):
@@ -39,7 +41,7 @@ def _read_jd(arg):
     if not _ats.has_visible_text(text):
         raise NotEvaluable(f"--jd {'stdin' if arg == '-' else arg} is an empty posting (markup with no visible "
                            "text); nothing was taken in")
-    return text
+    return TX.clean_posting(text)         # as a fetched posting is: stored inert
 
 
 def _intake(cfg, ns) -> int:
@@ -124,11 +126,11 @@ def _headings(cfg, ns) -> int:
 
 
 def _wants(cfg, ns) -> int:
-    return J.wants_report(cfg)
+    return J.wants_report(cfg, ns.json)
 
 
 def _digest(cfg, ns) -> int:
-    return J.digest(cfg, ns.dry_run)
+    return J.digest(cfg, ns.dry_run, ns.json)
 
 
 def _upskill(cfg, ns) -> int:
@@ -136,7 +138,7 @@ def _upskill(cfg, ns) -> int:
 
 
 def _check_claims(cfg, ns) -> int:
-    return J.check_claims(cfg, ns.resume, ns.acronyms)
+    return J.check_claims(cfg, ns.resume, ns.acronyms, ns.json)
 
 
 HANDLERS = {
@@ -232,16 +234,22 @@ def commands(groups) -> None:
     og.add_argument("name", help="the company or board org name")
     hd = js.add_parser("headings", help="headings the section reader did not type, counted across postings")
     hd.add_argument("--all", action="store_true", dest="show_all", help="list typed headings too")
-    js.add_parser("wants", help="check every role against your [wants] filters (remote, pay floor ...): pass, fail or unknown for each")
+    a = js.add_parser("wants", help="check every role against your [wants] filters (remote, pay floor ...): "
+                                    "pass, fail or unknown for each")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
     a = js.add_parser("digest", help="read every [sources] board and sort postings into buckets by your [digest] "
                                      "and [wants]: apply first, stretch, worth a look, set aside (writes digests/<date>.md)")
     a.add_argument("--dry-run", action="store_true", help="print the digest; write nothing (seen.json unchanged)")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants "
+                                                       "(the digest file is still written unless --dry-run)")
     a = js.add_parser("check-claims", help="every term a resume states must be held in facts.md")
     a.add_argument("resume")
     a.add_argument("--acronyms", action="store_true", help="also check acronyms outside the lexicon packs")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
     a = js.add_parser("graduate", help="skills you have proved, as a line for facts.md")
     a.add_argument("slug")
     a.add_argument("--emit", action="store_true", help="print a block to paste into facts.md")
-    js.add_parser("gaps", help="demand buckets and which are planned")
+    a = js.add_parser("gaps", help="demand buckets and which are planned")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
     for verb, run in HANDLERS.items():
         js.choices[verb].set_defaults(run=run)

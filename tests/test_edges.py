@@ -6,7 +6,7 @@ import pytest
 from kenloop import cli
 from kenloop.core import learn as L
 
-from conftest import run
+from conftest import at, make_topic, run
 
 
 def _syl(lines):
@@ -68,6 +68,7 @@ def test_rename_carries_history_links_and_bank_and_clears_the_ghost(home, capsys
     (d / "syllabus.md").write_text("## Concepts\n- net :: handshake-3way :: x\n- net :: other :: y :: part-of:net:handshake\n")
     code, out = run(home, "rename", "net", "net:handshake", "net:handshake-3way", capsys=capsys)
     assert code == 0 and "net:handshake -> net:handshake-3way" in out.out
+    assert "DRIFT" not in out.err                     # it is repairing that drift, not leaving it
     cons = L.load_state(cli_cfg(home), "net")["concepts"]
     assert "net:handshake" not in cons and cons["net:handshake-3way"]["attempts"] == 1
     assert "part-of:net:handshake-3way" in (d / "syllabus.md").read_text()
@@ -130,7 +131,6 @@ def test_a_second_same_day_dialogue_keeps_the_first_grades_evidence(home, capsys
     """Adversarial run: a second dialogue on the same concept the same day re-fingerprinted the
     (edited) transcript and replaced the graded copy, so the first grade lost its evidence."""
     _topic(home, "- net :: a :: x\n- net :: b :: y\n- net :: c :: z\n")
-    d = home / "topics" / "net"
     def dialogue(text):
         t = L.dialogue_path(cli_cfg(home), "net", "net:a", "2030-03-20")
         t.parent.mkdir(exist_ok=True)
@@ -143,3 +143,95 @@ def test_a_second_same_day_dialogue_keeps_the_first_grades_evidence(home, capsys
     assert first != second and second.name.endswith("-2.md")
     code, out = run(home, "validate", "net", capsys=capsys)
     assert code == 0, out.out
+
+
+# --- renames: refusing a merge, and every reader seeing one history ----------------------------------
+
+def test_rename_refuses_to_merge_into_an_id_with_only_a_teaching(cfg, home, monkeypatch, capsys):
+    """The merge guard read attempts only, so a taught-only id took another's history."""
+    make_topic(cfg, home, "net", ["a :: one :: x", "a :: two :: y"])
+    at(monkeypatch, "2030-01-01")
+    L.record(cfg, "net", "a:one", "ok", quiet=True)
+    L.taught(cfg, "net", "a:two", quiet=True)
+    (home / "topics" / "net" / "syllabus.md").write_text("## Concepts\n- a :: two :: y\n")
+    code, out = run(home, "rename", "net", "a:one", "a:two", capsys=capsys)
+    assert code == 64 and "history of its own" in out.err
+
+
+def _story(cfg, home, monkeypatch, wname, slug="net"):
+    """A whole with a piece, three others for an interference day, a dialogue with an open question
+    and a partial with a missing piece - every history reader has something to read."""
+    w = f"w:{wname}"
+    make_topic(cfg, home, slug, [f"w :: {wname} :: x", f"p :: piece :: y :: part-of:{w}",
+                            "o :: one :: a", "o :: two :: b", "o :: three :: c"])
+    for d, todo in (("2030-01-01", [w, "o:one", "o:two", "o:three"]), ("2030-01-05", [w, "p:piece"]),
+                    ("2030-01-12", [w]), ("2030-01-20", [])):
+        at(monkeypatch, d)
+        for c in todo:
+            L.record(cfg, slug, c, "ok", quiet=True)
+    L.record(cfg, slug, "p:piece", "miss", quiet=True)
+    at(monkeypatch, "2030-01-21")
+    L.record(cfg, slug, w, "partial", mode="dialogue", rubric={"chain": 1, "predict": 1, "limits": 1}, grader="g",
+             belief={"before": "b", "after": "a"}, open_questions=["what sets its size?"], quiet=True)
+    at(monkeypatch, "2030-01-22")
+    L.record(cfg, slug, w, "partial", piece="a missing gap", quiet=True)
+    at(monkeypatch, "2030-01-25")
+    return w
+
+
+def _rename_w(home, slug, capsys):
+    syl = home / "topics" / slug / "syllabus.md"
+    syl.write_text(syl.read_text().replace("w :: old ::", "w :: new ::").replace("part-of:w:old", "part-of:w:new"))
+    code, _ = run(home, "rename", slug, "w:old", "w:new", capsys=capsys)
+    assert code == 0
+    capsys.readouterr()
+
+
+def _readings(cfg, home, capsys, slug):
+    from kenloop import loop as LP
+    from kenloop.core import branches as B
+    from kenloop.core import reviews as RV
+    out = {"suspects": RV.suspects(cfg, slug), "graduation": RV.graduation_evidence(cfg, slug),
+           "question": [{k: v for k, v in e.items() if k != "argv"} for e in LP.evaluate(cfg, topic=slug)
+                        if e["rule"] == "question"],
+           "offers": sorted((c["concept"], c["gap"]) for c in B.candidates(cfg, slug)[0])}
+    for verb in ("beliefs", "due", "mastery"):
+        capsys.readouterr()
+        run(home, verb, slug)
+        out[verb] = capsys.readouterr().out
+    return {k: str(v).replace(slug, "SLUG") for k, v in out.items()}
+
+
+def test_a_renamed_concept_reads_exactly_as_one_written_under_its_new_name(cfg, home, monkeypatch, capsys):
+    """Suspects, interference, graduation, beliefs, open questions and branch offers read the
+    old id after a rename (interference_ok went True -> False). Every reader now sees one history."""
+    from kenloop.core import reviews as RV
+    _story(cfg, home, monkeypatch, "new", slug="direct")
+    _story(cfg, home, monkeypatch, "old", slug="renamed")
+    _rename_w(home, "renamed", capsys)
+    direct, renamed = _readings(cfg, home, capsys, "direct"), _readings(cfg, home, capsys, "renamed")
+    assert RV.interference_ok(L.read_log(cfg, "direct")[0], "w:new") and RV.suspects(cfg, "direct")
+    assert "fired" in direct["question"]
+    differ = [k for k in direct if renamed[k] != direct[k]]
+    assert not differ, {k: (direct[k], renamed[k]) for k in differ}
+
+
+def test_a_decided_branch_offer_stays_decided_after_a_rename(cfg, home, monkeypatch, capsys):
+    from kenloop.core import branches as B
+    w = _story(cfg, home, monkeypatch, "old")
+    offer = next(c for c in B.candidates(cfg, "net")[0] if c["gap"] == "a missing gap")
+    B.append(cfg, "net", w, offer["gap"], "tool", "declined", source=offer["source"])
+    _rename_w(home, "net", capsys)
+    assert not [c for c in B.candidates(cfg, "net")[0] if c["gap"] == "a missing gap"]
+    assert all(r["concept"] == "w:new" for r in B.read(cfg)[0])
+
+
+def test_a_recall_follows_the_rename_of_its_whole_and_pieces(cfg, home, monkeypatch, capsys):
+    from kenloop.core import recall as RC
+    make_topic(cfg, home, "net", ["w :: old :: x", "p :: bit :: y :: part-of:w:old"])
+    at(monkeypatch, "2030-01-01")
+    RC.recall(cfg, "net", "w:old", listed="nothing like it")
+    assert RC.missed(cfg, "net") == {"p:bit": ("w:old", "2030-01-01")}
+    _rename_w(home, "net", capsys)
+    assert RC.missed(cfg, "net") == {"p:bit": ("w:new", "2030-01-01")}
+

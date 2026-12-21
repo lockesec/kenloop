@@ -5,7 +5,7 @@ import pytest
 from kenloop import proposals as PR
 from kenloop.core import learn as L
 
-from conftest import run
+from conftest import run, session
 
 
 @pytest.fixture
@@ -24,7 +24,6 @@ def test_a_proposal_and_its_correction_are_kept_and_counted(cfg, t, capsys):
     run(t, "propose", "gd", "--verdict", "agree")
     decided, agreed, damaged = PR.record(cfg)
     assert (len(decided), agreed, damaged) == (2, 1, [])
-    capsys.readouterr()
     code, got = run(t, "proposals", capsys=capsys)
     assert "corrected -> rung 0" in got.out and "agreed 1 of 2 decided" in got.out
 
@@ -33,15 +32,14 @@ def test_session_shows_the_record_before_the_tutor_proposes_again(cfg, t, capsys
     run(t, "propose", "math", "1", "--why", "w")
     run(t, "propose", "math", "--verdict", "corrected", "--chose", "0")
     run(t, "propose", "gd", "d:slopes", "--why", "w")
-    _, got = run(t, "session", "gd", capsys=capsys)
-    assert "proposed starts (all topics): 0 of 1 agreed" in got.out
-    assert "last corrected: proposed math rung 1, they chose rung 0" in got.out
-    assert "open here: d:slopes" in got.out
+    said = session(t, capsys, "gd")[1]["proposals"]
+    assert "proposed starts (all topics): 0 of 1 agreed" in said
+    assert "last corrected: proposed math rung 1, they chose rung 0" in said
+    assert "open here: d:slopes" in said
 
 
 def test_no_proposals_print_nothing_and_undecided_reads_unmeasured(cfg, t, capsys):
-    _, got = run(t, "session", "gd", capsys=capsys)
-    assert "proposed starts" not in got.out
+    assert session(t, capsys, "gd")[1]["proposals"] is None
     run(t, "propose", "gd", "0", "--why", "w")
     _, got = run(t, "proposals", capsys=capsys)
     assert "UNMEASURED" in got.out
@@ -67,7 +65,6 @@ def test_a_damaged_line_is_reported_never_read_as_no_record(cfg, t, capsys):
     code, got = run(t, "proposals", capsys=capsys)
     assert code == 2 and "proposals.jsonl is damaged" in got.err
     assert "NOT EVALUABLE" in PR.summary_line(cfg, "gd")
-    code, got = run(t, "session", "gd", capsys=capsys)
-    assert "proposed starts: NOT EVALUABLE" in got.out
+    assert "proposed starts: NOT EVALUABLE" in session(t, capsys, "gd")[1]["proposals"]
     code, got = run(t, "doctor", capsys=capsys)
     assert code != 0 and "proposals.jsonl" in got.out

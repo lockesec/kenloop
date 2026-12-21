@@ -30,7 +30,8 @@ went last time, the method and the transcript path.
 Score only the moves you probed, 0-2 each, at least three: `chain`, `predict`, `pushback`,
 `limits`, `connect`, `question`. The verdict is the tool's rule: ok is a mean of at least 1.5 with
 no 0, partial at least 0.75. Keep the transcript where `ken talk` says, their words verbatim, with
-a grade table citing the turn that earned each score. Ask the closing belief and confidence
+a grade table citing the turn that earned each score. If you told the answer (hint depth 4), the
+dialogue is graded at most partial: pass `--hint-depth 4` and ken caps it. Ask the closing belief and confidence
 *before* telling them how they did. Then:
 
 ```

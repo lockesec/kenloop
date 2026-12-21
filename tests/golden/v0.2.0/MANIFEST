@@ -1,0 +1,43 @@
+0 2030-01-06 ken init
+0 2030-01-06 ken plan alpha --goal how packets find their way
+0 2030-01-06 ken sync alpha
+0 2030-01-06 ken bank alpha net:packets --q What does a packet carry? --a a header and a payload --ref notes
+0 2030-01-06 ken place alpha --rung 0 --result pass --probe what is a packet? --answer a chunk of data with a header
+0 2030-01-06 ken place alpha --rung 1 --result miss --probe how is a route chosen? --answer not sure
+0 2030-01-06 ken record alpha net:packets ok --confidence high --qtype recall
+0 2030-01-06 ken record alpha net:addresses partial --hint-depth 1 --qtype applied --etype term-confusion
+0 2030-01-06 ken record alpha routing:tables miss --mode predict --before the shortest cable wins
+0 2030-01-06 ken taught alpha routing:tables --note longest prefix match
+0 2030-01-06 ken record alpha routing:headers ok --lookup
+0 2030-01-06 ken mark alpha net:addresses fuzzy --why mixed up names and numbers
+0 2030-01-06 ken focus alpha --why golden home
+0 2030-01-06 ken note alpha asked about subnet masks
+0 2030-01-06 ken gap alpha routing:tables skipped the prefix-length step --kind step
+0 2030-01-06 ken recall alpha routing:tables --listed headers
+0 2030-01-06 ken propose alpha 1 --why rung 0 passed
+0 2030-01-06 ken propose alpha --verdict agree
+0 2030-01-06 ken trail alpha net:addresses --why started from a DNS question
+0 2030-01-06 ken ask Why does DNS use UDP?
+0 2030-01-06 ken rung q1 alpha net :: datagrams :: a packet sent without a connection
+0 2030-01-06 ken scout alpha net:packets net :: fragments :: a packet split in transit --why MTU came up
+0 2030-01-06 ken branch alpha net:packets net :: checksums :: how corruption is caught --by learner
+0 2030-01-06 ken close alpha --three packets carry headers --three addresses come first --three routes use prefixes --fuzzy masks --perceived ok --idea net:packets --chunks 3 --acts 2
+0 2030-01-13 ken record alpha net:packets ok --confidence med --qtype applied
+0 2030-01-13 ken regrade alpha net:addresses ok --why the answer was right --by tutor --on 2030-01-06
+0 2030-01-13 ken plan beta --goal the same ideas, seen from security
+0 2030-01-13 ken sync beta
+0 2030-01-13 ken link alpha/net:packets beta/wire:packets --rel related --by learner --why the same idea
+0 2030-01-13 ken record beta wire:spoofing partial
+0 2030-01-13 ken move alpha routing:headers beta --domain wire
+0 2030-01-13 ken rename alpha net:packets net:packet-basics
+0 2030-01-13 ken settings alpha --intent understand --depth mechanism
+0 2030-01-13 ken plan gamma --goal an exam --career
+0 2030-01-13 ken sync gamma
+0 2030-01-13 ken cert exam-date gamma --set 2030-06-01
+0 2030-01-13 ken cert assessment gamma --source vendor practice --area linux=70 --overall 70
+0 2030-01-13 ken record gamma linux:permissions ok
+0 2030-01-13 ken jobs promote alpha net:dns --why used at work
+0 2030-01-13 ken jobs intake --company Acme --role Site reliability engineer --jd WORK/posting.txt
+0 2030-01-13 ken jobs check acme-site-reliability-engineer
+0 2030-01-13 ken jobs upskill
+0 2030-01-13 ken rebuild alpha --check

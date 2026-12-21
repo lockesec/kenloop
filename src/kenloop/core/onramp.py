@@ -20,20 +20,17 @@ from . import home as H
 from . import learn as L
 from . import ledger as LG
 from .errors import NOT_EVALUABLE, OK, NotEvaluable, UsageError
+from .placement import RESULTS, check as _check, file as _file, read  # noqa: F401  (O.x, moved 313.m1)
+from .syllabus import parse_path, path_settings  # noqa: F401  (O.x, for the on-ramp's callers)
 
-RESULTS = ("pass", "partial", "miss")
 MAX_DEPTH = 2
-# The `## Path` grammar and the line > rung > topic settings rule are the kernel's (core/learn.py):
-# replay and record read a concept's depth through them. Re-exported here for the on-ramp's callers.
-_RUNG = L._RUNG
-parse_path = L.parse_path
-path_settings = L.path_settings
+# The `## Path` grammar is the kernel's (core/syllabus.py) and the line > rung > topic settings rule is
+# learn's (concept_setting): replay and record read a concept's depth through them.
 concept_setting = L.concept_setting
 
 
 def rungs(cfg, slug) -> list:
-    p = L.tdir(cfg, slug) / "syllabus.md"
-    return parse_path(H.read_text(p, "syllabus")) if p.exists() else []
+    return parse_path(L.read_syllabus(cfg, slug))
 
 
 def rung_of(c: dict, path: list):
@@ -41,22 +38,6 @@ def rung_of(c: dict, path: list):
     its domain), else its domain's place in ## Path."""
     d = L.slugify(c.get("rung") or c.get("domain", ""))
     return path.index(d) if d in path else None
-
-
-def _file(cfg, slug):
-    return L.tdir(cfg, slug) / "placement.jsonl"
-
-
-def _check(r) -> None:
-    H.iso_date(r["date"])
-    if not (isinstance(r.get("rung"), int) and r.get("result") in RESULTS
-            and isinstance(r.get("probe"), str) and isinstance(r.get("answer"), str)):
-        raise ValueError("a placement row needs rung, result, probe and answer")
-
-
-def read(cfg, slug) -> tuple:
-    """(rows, problems). A line that cannot be read is reported, never skipped in silence."""
-    return LG.read(_file(cfg, slug), _check)
 
 
 def standing(rows: list, n: int) -> dict:
@@ -270,13 +251,9 @@ def next_step(cfg, slug):
     # a concept marked as coming BEFORE an untouched one is taught first: foundations lead
     firsts = [k for k in fresh if cons[k].get("before") in fresh]
     cid = (firsts or fresh)[0]
-    if not _note(cfg, slug, cid).exists():
+    if not L.note_path(cfg, slug, cid).exists():
         return ["foundations", slug, cid, "--scaffold"], f"rung {on} ({path[on]}): {cid} has no foundations note yet"
     return ["dive", slug, cid], f"rung {on} ({path[on]}): read the note on {cid}, then go over it together"
-
-
-def _note(cfg, slug, cid):
-    return L.tdir(cfg, slug) / "foundations" / (cid.replace(":", "--") + ".md")
 
 
 def advice(cfg, slug, cid) -> list:
@@ -346,7 +323,7 @@ def branch(cfg, slug, frm, line=None, before=False, topic=None, title=None, by=N
         return code
     if not before and _depth(cons, fid) + 1 > MAX_DEPTH:
         raise UsageError(f"{fid} is already {_depth(cons, fid)} piece(s) deep; a gap below it is a topic of its own "
-                         f"(--topic SLUG) or a note (--next on the record), not a third level")
+                         f"(--topic SLUG) or a note (`{H.PROG} branch ... --note`), not a third level")
     path = rungs(cfg, slug)
     fr = rung_of(cons[fid], path)
     nr = path.index(L.slugify(parts[0])) if L.slugify(parts[0]) in path else None

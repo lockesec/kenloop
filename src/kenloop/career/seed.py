@@ -51,29 +51,48 @@ def is_planned(bucket_name, planned) -> bool:
     return bucket_name in planned
 
 
-def gaps(cfg) -> int:
+def gaps_data(cfg) -> dict:
+    """The demand buckets from upskill.json, most demand first, each marked planned or not, and
+    the one to plan next: as data. Raises NotEvaluable when upskill.json is absent or damaged."""
     try:
         data, stale = DM.load(cfg)
     except NotEvaluable as e:
         if cfg.upskill.exists():
             raise
         raise NotEvaluable(f"{e} (0 role(s) analysed, 0 demand bucket(s) measured)") from e
-    if stale:
-        H.warn(f"{cfg.upskill.name} is older than your roles or facts; re-run `{H.PROG} jobs upskill`")
     planned = planned_buckets(cfg)
     n_roles = data.get("roles_analyzed", 0)
-    if not n_roles:
-        print(f"NOT EVALUABLE gaps: 0 role(s) analysed in {cfg.upskill.name}, so no demand has been measured; "
-              f"check a role (`{H.PROG} jobs check SLUG`) and re-run `{H.PROG} jobs upskill`")
-        return NOT_EVALUABLE
-    print(f"gaps: {len(data['buckets'])} demand bucket(s) from {n_roles} role(s)")
-    for b in data["buckets"]:
-        mark = "planned" if is_planned(b["name"], planned) else ""
-        print(f"{b['demand']:7.2f}  {b['name']}  {mark}")
+    buckets = [{"name": b["name"], "demand": b["demand"], "planned": is_planned(b["name"], planned),
+                "items": [{"term": it["term"], "demand": it["demand"], "count": it["count"], "noise": it["noise"]}
+                          for it in b["items"]]}
+               for b in data["buckets"]] if n_roles else []
+    top = next((b for b in buckets if b["demand"] > 0 and not b["planned"] and b["name"] != DM.ACRONYM_BUCKET), None)
+    suggest = {"bucket": top["name"], "argv": [H.PROG, "plan", slugify(top["name"]), "--from-gap", top["name"]]} if top else None
+    return {"source": cfg.upskill.name, "stale": stale, "roles": n_roles, "buckets": buckets, "suggest": suggest,
+            "code": OK if n_roles else NOT_EVALUABLE}
+
+
+def gaps_lines(d) -> list:
+    if not d["roles"]:
+        return [f"NOT EVALUABLE gaps: 0 role(s) analysed in {d['source']}, so no demand has been measured; "
+                f"check a role (`{H.PROG} jobs check SLUG`) and re-run `{H.PROG} jobs upskill`"]
+    out = [f"gaps: {len(d['buckets'])} demand bucket(s) from {d['roles']} role(s)"]
+    for b in d["buckets"]:
+        out.append(f"{b['demand']:7.2f}  {b['name']}  {'planned' if b['planned'] else ''}")
         for it in b["items"][:6]:
-            print(f"           {it['term']} ({it['demand']}, {it['count']} role(s))" + (" ignored" if it["noise"] else ""))
-    top = next((b for b in data["buckets"] if b["demand"] > 0 and not is_planned(b["name"], planned)
-                and b["name"] != DM.ACRONYM_BUCKET), None)
-    if top:
-        print(f"suggest: {H.PROG} plan {slugify(top['name'])} --from-gap \"{top['name']}\"")
-    return OK
+            out.append(f"           {it['term']} ({it['demand']}, {it['count']} role(s))" + (" ignored" if it["noise"] else ""))
+    if d["suggest"]:
+        _, _, slug, _, name = d["suggest"]["argv"]
+        out.append(f"suggest: {H.PROG} plan {slug} --from-gap \"{name}\"")
+    return out
+
+
+def gaps(cfg, as_json=False) -> int:
+    d = gaps_data(cfg)
+    if d["stale"]:
+        H.warn(f"{d['source']} is older than your roles or facts; re-run `{H.PROG} jobs upskill`")
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(gaps_lines(d)))
+    return d["code"]

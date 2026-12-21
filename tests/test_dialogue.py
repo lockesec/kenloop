@@ -136,7 +136,8 @@ def test_talk_shows_what_humanity_knows_and_picks_the_least_talked_about(cfg, ho
     capsys.readouterr()
     assert D.talk(cfg, "bh", IP) == 0
     out = capsys.readouterr().out
-    assert "open: nobody knows yet" in out and "--mode dialogue" in out and "dialogues/2030-03-20-quantum-information-paradox.md" in out
+    assert ("open: nobody knows yet" in out and "--mode dialogue" in out
+            and "dialogues/2030-03-20-quantum-information-paradox.md" in out)
     D.talk(cfg, "bh")
     first = capsys.readouterr().out.splitlines()[0]
     assert EH not in first                                 # the one already talked about is not picked

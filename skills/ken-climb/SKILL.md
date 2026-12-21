@@ -49,7 +49,7 @@ record nothing against them, and log it on yourself (`ken gap`). Prepared but st
 - After teaching: `ken taught <topic> <concept> --note "what was covered"` (no credit; a same-day
   answer is a repeat; the first cold recall is due tomorrow and opens the next session).
 - Then finish the foundations note for them to reread: add their say-back with what it missed, fix
-  what the lesson showed was unclear, every section filled (incl. the attacker's view and sources).
+  what the lesson showed was unclear, every section filled (incl. where it stops and sources).
   `ken foundations <topic>` lists the notes; `ken dive <topic> <concept>` goes over one.
 - Their cold recall at the start of a session, or an answer with no help: `ken record <topic> <concept>
   ok|partial|miss --confidence med` (add `--hint-depth N` when a hint was used). This is the only
@@ -66,5 +66,5 @@ record nothing against them, and log it on yourself (`ken gap`). Prepared but st
 Three things that matter, from memory: say it is their own view with no right answer, and that you
 compare it with yours afterwards (a learner once asked whether it was subjective); you correct; the one still fuzzy; how much they learned (1-5
 or their words). `ken close <topic> --three ".." --fuzzy ".." --perceived 4 --chunks 6 --acts 5 --why 3
---what 1`; the fuzzy one opens the next session. Then the printouts: add the session to
+--what 1`; the fuzzy one opens the next session; `ken gaps <topic> --review` (the tutor's own review: what to re-read, today's gaps). Then the printouts: add the session to
 `print/reference-sheet.md`, write `print/session-<date>.md` (`ken print <topic> --scaffold session`, prefilled; `--subject S` for a second sitting), `ken print <topic> --pdf`. A detour stays where it happened, in `:::branch` (`ken-branch`).

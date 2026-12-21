@@ -16,7 +16,10 @@ from kenloop.core.errors import NotEvaluable
 from kenloop.career import config as CC
 from kenloop.career import graduate as G
 from kenloop.career import seed as SD
-from conftest import rows
+from kenloop.core import home as hm
+from kenloop.core import height as HT
+
+from conftest import at, basic_topic, make_topic, rows, run
 
 
 @pytest.fixture
@@ -67,7 +70,8 @@ def _miss(concept="core:pods"):
                            mode="practice", confidence="low", hint_depth=0)) + "\n"
 
 
-def _mastered_with_real_ids(cfg, home, slug="k", title="Kubernetes and Terraform", names=("pods", "services", "nodes", "volumes")):
+def _mastered_with_real_ids(cfg, home, slug="k", title="Kubernetes and Terraform",
+                            names=("pods", "services", "nodes", "volumes")):
     """Like _mastered, but ids come from the real concept_id (names may hold spaces/markup)."""
     import os
     L.plan(cfg, slug, title=title, outlets=("career",))
@@ -379,3 +383,66 @@ def test_concept_fields_of_the_wrong_type_name_the_file_and_the_fix(home, bad, c
         text = out.out + out.err
         assert "internal error" not in text and "concepts.json" in text, (argv, text)
         assert code == 2 or (argv == ["next"] and "rebuild t1" in text), (argv, code, text)
+
+
+# --- replay is a function of the log -----------------------------------------------------------------
+
+def test_replay_keeps_taught_and_prediction_counts_a_function_of_the_log(home):
+    basic_topic(home)
+    run(home, "taught", "t", "d:a")
+    run(home, "record", "t", "d:b", "ok", "--mode", "predict")
+    cfg = hm.load_config(home)
+    state = L.load_state(cfg, "t")
+    once, _ = L.replay(cfg, "t", state)
+    twice, _ = L.replay(cfg, "t", once)
+    assert once["concepts"]["d:a"]["taught"] == 1 == twice["concepts"]["d:a"]["taught"]
+    assert once["concepts"]["d:b"]["predictions"] == 1 == twice["concepts"]["d:b"]["predictions"]
+
+
+def test_replay_changes_no_credit_or_schedule_field(home):
+    basic_topic(home)
+    run(home, "taught", "t", "d:a")
+    run(home, "record", "t", "d:a", "ok")
+    run(home, "record", "t", "d:b", "ok")
+    cfg = hm.load_config(home)
+    state = L.load_state(cfg, "t")
+    new, _ = L.replay(cfg, "t", state)
+    for cid in state["concepts"]:
+        assert L.mastery_view(new["concepts"][cid]) == L.mastery_view(state["concepts"][cid])
+
+
+# --- rebuild names what a hand-edited log changed ----------------------------------------------------
+
+def test_rebuild_names_what_a_hand_edited_log_changed(cfg, home, monkeypatch, capsys):
+    """Misses deleted from log.jsonl, then rebuild accepted it without a word."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    for d in ("2030-03-02", "2030-03-04"):
+        at(monkeypatch, d)
+        L.record(cfg, "t", "d:c", "miss", quiet=True)
+    log = home / "topics" / "t" / "log.jsonl"
+    log.write_text(log.read_text().splitlines()[0] + "\n")
+    _, out = run(home, "rebuild", "t", capsys=capsys)
+    assert "changed d:c" in out.out and "2 -> 1 answer(s)" in out.out and "lost rows" in out.out
+
+
+# --- derived state: an old state file and a removed cluster ------------------------------------------
+
+def test_state_written_before_the_upgrade_still_reads_its_last_review(cfg, home, monkeypatch):
+    """A concepts.json from before last_review was kept falls back to due - interval until rebuilt."""
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    at(monkeypatch, "2030-01-01")
+    L.record(cfg, "net", "a:one", "ok", quiet=True)
+    state = L.load_state(cfg, "net")
+    c = state["concepts"]["a:one"]
+    c.pop("last_review")
+    L.save_state(cfg, "net", state)
+    assert HT.recall_now(cfg, "net", "a:one")[1] == "2030-01-01"
+
+
+def test_sync_clears_a_removed_cluster(cfg, home):
+    make_topic(cfg, home, "net", ["a :: one :: x :: cluster:grp"])
+    assert L.load_state(cfg, "net")["concepts"]["a:one"]["cluster"] == "grp"
+    (home / "topics" / "net" / "syllabus.md").write_text("## Concepts\n- a :: one :: x\n")
+    L.sync(cfg, "net", quiet=True)
+    assert not L.load_state(cfg, "net")["concepts"]["a:one"].get("cluster")
+

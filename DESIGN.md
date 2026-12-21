@@ -49,6 +49,12 @@ ratings 1 to 3) through both:
 Two differences from FSRS are deliberate: an Again always schedules the next review for
 tomorrow, and an exam date shortens intervals so reviews land before the exam.
 
+The parameters are FSRS's defaults, fitted to other people's reviews. `ken calibration` replays
+every topic's log and compares, in bins, the recall the schedule predicted at each review with the
+share recalled (pooled, since the parameters are shared). It names no verdict before 200 reviews:
+at 100, a bin of 20 still spans about plus or minus 0.2, wider than the gap it would report. Fitting
+the parameters waits for a verdict that says they are off.
+
 ## Adversarial reviews
 
 Each review was run by a separate AI session that had not written the code. Every finding was
@@ -220,4 +226,4 @@ The rules:
   assistant following [docs/tutor-rules.md](docs/tutor-rules.md) and
   [docs/dialogue-rules.md](docs/dialogue-rules.md).
 - It does not write resume content. `ken jobs build` compiles the LaTeX resume and letter you
-  wrote into PDFs and checks them; `ken print --pdf` renders study printouts.
+  wrote into PDFs and checks them; `ken print <topic> --pdf` renders study printouts.

@@ -9,6 +9,7 @@ from kenloop import cli
 from kenloop.career import jobs as J
 from kenloop.core.errors import NotEvaluable
 from kenloop.career import config as CC
+
 from conftest import run
 
 
@@ -185,3 +186,23 @@ def test_an_empty_resume_argument_is_a_usage_error(tmp_path):
     h = tmp_path / "h"
     assert cli.main(["--home", str(h), "init"]) == 0
     assert cli.main(["--home", str(h), "jobs", "check", "any", "--resume", ""]) == 64
+
+
+# --- a posting path with a tilde reads from home -----------------------------------------------------
+
+def test_a_posting_path_with_a_tilde_is_read_from_home(cfg, monkeypatch, tmp_path):
+    """Commands._read_jd opened `~/jd.txt` literally (a raw open); every other path expands ~."""
+    from kenloop.career import commands as CM
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "jd.txt").write_text("We need Python and SQL.\n")
+    assert CM._read_jd("~/jd.txt")
+
+
+
+def test_a_posting_file_is_stored_inert_as_a_fetched_one_is(cfg, tmp_path):
+    """A fetched posting had its terminal controls replaced; one passed with --jd kept them."""
+    from kenloop.career import commands as CM
+    p = tmp_path / "jd.txt"
+    p.write_text("We need Python\x1b[2J and ‮SQL.\n")
+    text = CM._read_jd(str(p))
+    assert "\x1b" not in text and "‮" not in text and "Python" in text

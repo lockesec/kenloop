@@ -11,6 +11,8 @@ from kenloop.core import learn as L
 from kenloop.core import reviews as R
 
 from conftest import run
+from conftest import basic_topic
+from kenloop.core import home as hm
 
 
 @pytest.fixture
@@ -171,3 +173,18 @@ def test_an_answer_after_a_same_day_rename_is_still_a_repeat(home, capsys):
     state = json.loads((home / "topics" / "t1" / "concepts.json").read_text())
     assert state["concepts"]["net:alfa"]["streak"] == 1, state["concepts"]["net:alfa"]
     assert cli.main(["--home", str(home), "rebuild", "t1", "--check"]) == 0
+
+
+# --- a same-day quiz after a non-quiz look -----------------------------------------------------------
+
+@pytest.mark.parametrize("first", [["taught", "t", "d:a"], ["record", "t", "d:a", "ok", "--mode", "predict"]])
+def test_a_same_day_quiz_after_a_non_quiz_look_is_a_repeat_not_a_crash(home, first):
+    basic_topic(home)
+    assert run(home, *first)[0] == 0
+    code, _ = run(home, "record", "t", "d:a", "ok")
+    assert code == 0
+    st = L.load_state(hm.load_config(home), "t")["concepts"]["d:a"]
+    assert st.get("repeats") == 1 and not st.get("streak")
+    # no credit, but scheduled for tomorrow rather than left due now
+    assert st.get("due") == "2030-03-21" and not st.get("interval")
+

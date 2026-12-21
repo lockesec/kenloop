@@ -30,6 +30,21 @@ from .errors import (
     UsageError,
 )
 from .names import slugify
+from .syllabus import (  # noqa: F401  (L.x: the syllabus grammar moved to its own leaf, 313.m3)
+    CHOICES,
+    DEPTHS,
+    EDGES,
+    INTENTS,
+    KNOWLEDGE,
+    STATUSES,
+    TIERS,
+    concept_id,
+    name_slug,
+    parse_path,
+    parse_questions,
+    parse_syllabus,
+    path_settings,
+)
 
 RESULTS = ("ok", "partial", "miss")
 CONFIDENCE = ("low", "med", "high")
@@ -47,17 +62,10 @@ REASONING_MOVES = {
 }
 RUBRIC_MIN_MOVES = 3          # fewer probed moves is a chat, not an assessment
 BELIEF_FIELDS = ("before", "after", "after_confidence", "held", "broke", "next", "claude_wrong")
-# What humanity knows about a concept, separate from what you know (syllabus `:: status:`).
-# Unmarked is its own state: no mark is not a claim that the matter is settled.
-STATUSES = {
-    "settled": "textbook and tested: you should be able to defend it",
-    "frontier": "active research: the evidence is partial, and saying so earns credit",
-    "open": "nobody knows yet: reasoning about the candidate answers earns credit; "
-            "calling it solved is a 0 on limits",
-}
 MODES = ("practice", "exam", "diagnose", "learn", "dialogue", "teach", "predict")
 # teach: the concept was TAUGHT this day (freeform, bottom-up). It is not an attempt: no credit, no
-# streak; its first cold recall is scheduled for the next day. It makes the concept "touched" for the on-ramp, and a quiz on it the same day
+# streak; its first cold recall is scheduled for the next day. It makes the concept "touched" for the on-ramp, and a quiz on it
+# the same day
 # counts as a repeat (seen today), never as a credited first look.
 # predict: the learner's guess BEFORE the explanation ("what do you think happens when ..."). A wrong
 # guess still helps memory once the answer follows (pretesting), so it is recorded with its result,
@@ -75,19 +83,6 @@ CONFIG_KEYS = ("title", "goal", "origin", "deadline", "complete", "exam_date", "
 # it already uses, so nothing is renamed behind the learner's back: `ken settings SLUG --migrate`
 # renames on purpose. One file holding both names is refused as ambiguous.
 KEY_ALIASES = {"deadline": "exam_date", "complete": "passed"}
-# How you want to study a topic, or one syllabus line of it (`:: intent:` / `:: depth:`). A line's
-# setting overrides its topic's. intent: understand it, or learn what the exam needs to pass.
-# depth: where teaching starts and how far it goes (what it is / how it works / why it works).
-INTENTS = ("understand", "pass")
-DEPTHS = ("exam", "mechanism", "first-principles")    # ordered: shallow to deep
-# Where a topic (or one line) sits on its field's ladder, and what kind of knowing it is.
-# level: a cert takes its vendor's public tier; a topic of your own covers the field
-# ("landscape"), above every tier. A link between two levels is containment, higher over lower; two
-# lines at one level are peers. knowledge: concept (what and why), practical (doing it: composing a
-# query, not naming the GUI), or mixed. Two axes, so a practical topic is not "between" two tiers.
-TIERS = ("beginner", "intermediate", "advanced", "landscape")       # ordered: narrow slice to whole field
-KNOWLEDGE = ("concept", "practical", "mixed")
-CHOICES = {"intent": INTENTS, "depth": DEPTHS, "level": TIERS, "knowledge": KNOWLEDGE}
 # Where what you learn in a topic may go besides your own head. None is the normal case:
 # studied for its own sake. "career": it may graduate into facts.md. "cert": toward an exam.
 OUTLETS = ("career", "cert")
@@ -96,11 +91,11 @@ OUTLETS = ("career", "cert")
 # facts.md. A topic with no kind is a career topic.
 IDENTITY = ("name", "domain", "desc", "cluster", "scope", "status", "part_of", "before", "intent", "depth", "rung",
             "same", "level", "knowledge")
-EDGES = {"part-of": "part_of", "before": "before"}   # syllabus marker -> concept field
 MASTERY_FIELDS = ("attempts", "correct", "streak", "partials", "guesses", "hints", "correct_days",
                   "errors", "resolved_idx", "by_type", "by_conf", "last_seen", "stability",
                   "difficulty", "interval", "due", "exam_clamp", "dialogues", "by_reasoning", "repeats",
-                  "taught", "last_taught", "predictions", "last_predicted", "reteach", "reteach_piece", "retaught", "last_review", "tested",
+                  "taught", "last_taught", "predictions", "last_predicted", "reteach", "reteach_piece", "retaught", "last_review",
+                  "tested",
                   "overviewed")
 RETENTION_DAYS = 2
 INTERFERENCE_OTHERS = 3
@@ -121,6 +116,21 @@ def tdir(cfg, slug):
     if not isinstance(slug, str) or not slug or slug in (".", "..") or "/" in slug or "\\" in slug or "\0" in slug:
         raise UsageError(f"topic slug {slug!r} is not a topic name (one name, no path separators)")
     return cfg.topics / slug
+
+
+def note_file(d, cid: str):
+    """A concept's foundations note in topic directory `d` (':' in the id is '--' in the file name)."""
+    return d / "foundations" / (cid.replace(":", "--") + ".md")
+
+
+def note_path(cfg, slug, cid: str):
+    return note_file(tdir(cfg, slug), cid)
+
+
+def read_syllabus(cfg, slug) -> str:
+    """A topic's syllabus text, '' when it has none yet."""
+    p = tdir(cfg, slug) / "syllabus.md"
+    return H.read_text(p, "syllabus") if p.exists() else ""
 
 
 def topics(cfg) -> list:
@@ -330,7 +340,8 @@ def load_state(cfg, slug) -> dict:
 _FIELD_TYPES = {**{k: (int,) for k in ("attempts", "correct", "guesses", "hints", "interval",
                                        "partials", "repeats", "streak", "tested")},
                 **{k: (int, float) for k in ("stability", "difficulty")},
-                **{k: (str,) for k in ("due", "last_seen", "last_review", "retaught", "name", "desc", "domain", "scope", "cluster")},
+                **{k: (str,) for k in ("due", "last_seen", "last_review", "retaught", "name", "desc", "domain", "scope",
+                                       "cluster")},
                 **{k: (list,) for k in ("correct_days", "errors")},
                 **{k: (dict,) for k in ("by_conf", "by_type")}}
 
@@ -368,151 +379,12 @@ def lost_rows(cfg, slug, state=None) -> int:
     return max(0, int(state.get("log_rows", 0) or 0) - log_lines(cfg, slug))
 
 
-# --- grammars -----------------------------------------------------------------
-
-def name_slug(name: str) -> str:
-    """Injective enough for skill names: "c++", "c#" and "c" stay distinct."""
-    n = name.replace("++", " plus plus ").replace("+", " plus ").replace("#", " sharp ").replace(".", " dot ")
-    return slugify(n)
-
-
-def concept_id(domain: str, name: str) -> str:
-    n = name_slug(name)
-    if not n:
-        raise UsageError(f"concept name {name!r} has no letters or digits to make an id from")
-    if domain and not slugify(domain):
-        raise UsageError(f"domain {domain!r} has no letters or digits to make an id from")
-    return f"{slugify(domain)}:{n}" if domain else n
-
-
-def parse_syllabus(text: str) -> list:
-    """Concept lines under the "## Concepts" heading. An unknown scope refuses
-    the whole parse rather than guessing."""
-    out, inside = [], False
-    for n, line in enumerate(text.splitlines(), 1):
-        if line.startswith("## "):
-            inside = line[3:].strip().lower() == "concepts"
-            continue
-        if not inside or not line.lstrip().startswith("-") or "::" not in line:
-            continue
-        parts = [p.strip() for p in line.lstrip()[1:].split("::")]
-        c = {"domain": parts[0], "name": parts[1] if len(parts) > 1 else "", "desc": "",
-             "cluster": "", "scope": "exam", "status": "", "part_of": "", "before": "",
-             "intent": "", "depth": "", "rung": "", "same": "", "level": "", "knowledge": ""}
-        desc = []
-        for p in parts[2:]:
-            key, _, val = p.partition(":")
-            if key in EDGES and val and " " not in val.strip():
-                c[EDGES[key]] = val.strip().lower()     # a concept id: this line is a piece of it, or comes before it
-            elif key in CHOICES and val:
-                v = val.strip().lower()
-                if v not in CHOICES[key]:
-                    raise UsageError(f"syllabus line {n}: unknown {key} {val!r} ({', '.join(CHOICES[key])})")
-                c[key] = v
-            elif key == "same" and val and " " not in val.strip():
-                c["same"] = slugify(val)           # a key shared with the same idea in other topics (a mapping, no credit moves)
-            elif key == "rung" and val and " " not in val.strip():
-                c["rung"] = slugify(val)           # the Path rung this line sits on, when not its domain's
-            elif key in ("cluster", "scope", "status") and val and " " not in key:
-                val = val.strip().lower() if key == "scope" else val
-                if key == "scope" and val not in ("exam", "depth"):
-                    raise UsageError(f"syllabus line {n}: unknown scope {val!r} (exam or depth)")
-                if key == "status" and val.strip().lower() not in STATUSES:
-                    raise UsageError(f"syllabus line {n}: unknown status {val!r} ({', '.join(STATUSES)})")
-                c[key] = slugify(val) if key == "cluster" else val.strip().lower() if key == "status" else val
-            else:
-                desc.append(p)
-        c["desc"] = " :: ".join(desc)
-        if not c["name"] or c["name"] == "(concept)":
-            continue
-        c["cid"] = concept_id(c["domain"], c["name"])
-        if any(o["cid"] == c["cid"] for o in out):
-            raise UsageError(f"syllabus line {n}: {c['name']!r} gives concept id {c['cid']!r}, "
-                             "which an earlier line already has; rename one")
-        out.append(c)
-    return out
-
-
-def parse_questions(text: str) -> dict:
-    """{concept id: [question]}. Each question: q, a, why, ref, type,
-    d = [(option, misconception)], provenance."""
-    bank: dict = {}
-    cid, q = None, None
-    fields = {"A": "a", "Why": "why", "Ref": "ref", "Type": "type", "Provenance": "provenance"}
-    for line in text.splitlines():
-        if line.startswith("## "):
-            cid, q = line[3:].strip(), None
-            bank.setdefault(cid, [])
-            continue
-        if cid is None:
-            continue
-        if line.startswith("### Q:"):
-            q = {"q": line[6:].strip(), "a": "", "why": "", "ref": "", "type": "", "d": [],
-                 "provenance": ""}
-            bank[cid].append(q)
-            continue
-        m = re.match(r"^\s*-\s+\*\*(\w+):\*\*\s*(.*)$", line)
-        if q is None or not m:
-            continue
-        key, val = m.group(1), m.group(2).strip()
-        if key == "D":
-            opt, _, why = val.partition("::")
-            q["d"].append((opt.strip(), why.strip()))
-        elif key in fields:
-            q[fields[key]] = val
-    return bank
-
-
-# --- the `## Path` grammar and the settings rule (line > rung > topic) ----------------------
-
-_RUNG = re.compile(r"^\s*\d+\.\s+\*\*([^*]+)\*\*")
-
-
-def parse_path(text: str) -> list:
-    """The rungs, in order: the bold domain of each numbered line under `## Path`."""
-    out, inside = [], False
-    for line in text.splitlines():
-        if line.startswith("## "):
-            inside = line[3:].strip().lower() == "path"
-            continue
-        m = _RUNG.match(line) if inside else None
-        if m:
-            d = slugify(m.group(1))
-            if d in out:
-                raise UsageError(f"## Path lists the rung {d!r} twice")
-            out.append(d)
-    return out
-
-
-_MARK = re.compile(r"::\s*(" + "|".join(CHOICES) + r"):\s*([\w-]+)")
-
-
-def path_settings(text: str) -> dict:
-    """{domain: {intent/depth: value}} from markers on `## Path` lines (`:: intent:pass`): a whole rung
-    set at once, so ingested concept lines need no marker of their own."""
-    out, inside = {}, False
-    for line in text.splitlines():
-        if line.startswith("## "):
-            inside = line[3:].strip().lower() == "path"
-            continue
-        m = _RUNG.match(line) if inside else None
-        if not m:
-            continue
-        for key, val in _MARK.findall(line):
-            v = val.lower()
-            if v not in CHOICES[key]:
-                raise UsageError(f"## Path rung {m.group(1)!r}: unknown {key} {val!r} ({', '.join(CHOICES[key])})")
-            out.setdefault(slugify(m.group(1)), {})[key] = v
-    return out
-
-
-def concept_setting(cfg, slug, c: dict, key: str, _cache: dict | None = None) -> str:
+def concept_setting(cfg, slug, c: dict, key: str) -> str:
     """A concept's intent, depth, level or knowledge: its own line, else its rung's (`## Path` marker),
     else the topic's."""
     if c.get(key):
         return c[key]
-    p = tdir(cfg, slug) / "syllabus.md"
-    ps = path_settings(H.read_text(p, "syllabus")) if p.exists() else {}
+    ps = path_settings(read_syllabus(cfg, slug))
     rung = slugify(c.get("rung") or c.get("domain", ""))
     return ps.get(rung, {}).get(key) or load_config(cfg, slug).get(key, "")
 
@@ -820,8 +692,9 @@ def repeats(rows) -> list:
     return out
 
 
-def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
-    """The one code path from an attempt to state: `record` and `rebuild` both call it."""
+def apply_row(c: dict, row: dict, exam, repeat=False) -> tuple | None:
+    """The one code path from an attempt to state: `record` and `rebuild` both call it.
+    Returns (predicted recall or None, FSRS grade) for a row that reached the schedule, else None."""
     f = facets(row)
     day = row["date"]
     if f["taught"]:
@@ -925,7 +798,7 @@ def apply_row(c: dict, row: dict, exam, repeat=False) -> None:
         g = fsrs.HARD
     else:
         g = fsrs.GOOD
-    fsrs.update(c, g, _dt.date.fromisoformat(day), exam)
+    return fsrs.update(c, g, _dt.date.fromisoformat(day), exam), g
 
 
 def studied(c: dict) -> bool:
@@ -1022,18 +895,18 @@ def canonical(cid: str, mapping: dict) -> str:
     return cid
 
 
-def replay(cfg, slug, state) -> tuple:
+def replay(cfg, slug, state, predictions: list | None = None) -> tuple:
     """(new state, problems): identity from `state`, mastery from the log only.
-    Rows are applied in stable date order, so merged logs rebuild identically."""
+    Rows are applied in stable date order, so merged logs rebuild identically.
+    `predictions`, when given, collects (predicted recall, recalled?) for every review the
+    schedule made a prediction for: what `ken calibration` checks the schedule against."""
     rows, problems = history(cfg, slug)
     exam = exam_date(load_config(cfg, slug))
     new = {k: v for k, v in state.items() if k != "concepts"}
     new["concepts"] = {cid: {k: v for k, v in c.items() if k not in MASTERY_FIELDS}
                        for cid, c in state["concepts"].items()}
-    syl = tdir(cfg, slug) / "syllabus.md"
-    if syl.exists():                  # a lost concepts.json rebuilds from syllabus + log
-        for c in parse_syllabus(H.read_text(syl, "syllabus")):
-            new["concepts"].setdefault(c["cid"], {k: c[k] for k in IDENTITY})
+    for c in parse_syllabus(read_syllabus(cfg, slug)):  # a lost concepts.json rebuilds from syllabus + log
+        new["concepts"].setdefault(c["cid"], {k: c[k] for k in IDENTITY})
     for old in renames(cfg, slug):    # history() already reads the rows under the new ids
         new["concepts"].pop(old, None)
     for cid in moves(cfg, slug):      # and leaves out what was carried to another topic (it replays there)
@@ -1044,7 +917,9 @@ def replay(cfg, slug, state) -> tuple:
         if c is None:
             problems.append(f"log row for unknown concept {r['concept']!r} ({r['date']}) skipped")
             continue
-        apply_row(c, r, exam, rep)
+        out = apply_row(c, r, exam, rep)
+        if predictions is not None and out and out[0] is not None:
+            predictions.append((out[0], out[1] != fsrs.AGAIN))
     return new, problems
 
 
@@ -1059,6 +934,14 @@ def audit(cfg, slug, state=None) -> tuple:
     drifted = sorted(cid for cid in ids if mastery_view(state["concepts"].get(cid, {}))
                      != mastery_view(new["concepts"].get(cid, {})))
     return drifted, problems
+
+
+def unsynced(cfg, slug, state=None) -> list:
+    """Concept ids syllabus.md lists that the derived state does not hold yet (`ken sync` was not
+    run after the line was written): every view reads the state, so it would leave them out and
+    read as if they were not there."""
+    state = state or load_state(cfg, slug)
+    return [c["cid"] for c in parse_syllabus(read_syllabus(cfg, slug)) if c["cid"] not in state["concepts"]]
 
 
 def drift(cfg, slug, state=None) -> list:
@@ -1076,7 +959,8 @@ def resolve_concept(state, ref: str) -> str:
                 H.warn(f"{ref!r} read as {pool[0]}")
             return pool[0]
         if len(pool) > 1:
-            raise UsageError(f"{ref!r} matches {len(pool)} concepts: {', '.join(sorted(pool)[:8])}{', ...' if len(pool) > 8 else ''}")
+            raise UsageError(f"{ref!r} matches {len(pool)} concepts: {', '.join(sorted(pool)[:8])}"
+                             f"{', ...' if len(pool) > 8 else ''}")
     import difflib
     near = difflib.get_close_matches(ref.lower(), list(cons), n=3, cutoff=0.5) or difflib.get_close_matches(
         ref.lower(), [c.get("name", "").lower() for c in cons.values()], n=3, cutoff=0.5)

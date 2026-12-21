@@ -20,7 +20,6 @@ graduate into ``facts.md`` stops being a gap without re-checking any role.
 from __future__ import annotations
 
 import hashlib
-import json
 
 from ..core import home as H
 from ..core.errors import NotEvaluable
@@ -111,7 +110,7 @@ def compute(cfg) -> dict:
                                       "roles": [], "category": category})
 
     for slug, meta in roles:
-        from .jobs import load_coverage
+        from .drift import load_coverage
         cov = load_coverage(cfg, slug)
         w = role_weight(meta, cfg, today)
         if cov is None:
@@ -194,7 +193,3 @@ def load(cfg) -> tuple:
                            f"and items); re-run `{H.PROG} jobs upskill`")
     stale = data.get("inputs") != inputs_digest(cfg) or data.get("generated") != H.today().isoformat()
     return data, stale   # recency weights move every day even when no file does
-
-
-def dumps(data) -> str:
-    return json.dumps(data, indent=1, ensure_ascii=False)

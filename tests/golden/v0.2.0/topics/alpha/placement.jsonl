@@ -1,0 +1,2 @@
+{"date": "2030-01-06", "rung": 0, "domain": "net", "result": "pass", "probe": "what is a packet?", "answer": "a chunk of data with a header"}
+{"date": "2030-01-06", "rung": 1, "domain": "routing", "result": "miss", "probe": "how is a route chosen?", "answer": "not sure"}

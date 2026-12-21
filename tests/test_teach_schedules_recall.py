@@ -10,8 +10,9 @@ import pytest
 
 from kenloop.core import learn as L
 from kenloop.core import reviews as R
+from kenloop.core import height as HT
 
-from conftest import run
+from conftest import at, make_topic, run
 
 
 @pytest.fixture
@@ -95,3 +96,54 @@ def test_reteaching_on_the_due_day_itself_also_moves_it(cfg, t, monkeypatch, cap
     monkeypatch.setenv("KENLOOP_TODAY", "2030-03-21")
     L.taught(cfg, "t", "d:c0")
     assert "cold recall due 2030-03-22" in capsys.readouterr().out
+
+
+# --- teaching keeps the real last review and schedules the cold recall -------------------------------
+
+def test_teaching_an_overdue_concept_keeps_its_real_last_review(cfg, home, monkeypatch):
+    """Taught on an overdue concept moved `due` without `interval`, so every reader that took
+    last review = due - interval got a date that never happened (and FSRS a wrong elapsed time)."""
+    make_topic(cfg, home, "net", ["a :: one :: x", "a :: two :: y"])
+    for d in ("2030-01-01", "2030-01-05"):
+        at(monkeypatch, d)
+        for c in ("a:one", "a:two"):
+            L.record(cfg, "net", c, "ok", quiet=True)
+    at(monkeypatch, "2030-06-01")                      # long overdue
+    L.taught(cfg, "net", "a:one", quiet=True)
+    assert HT.recall_now(cfg, "net", "a:one")[1] == "2030-01-05"
+    at(monkeypatch, "2030-06-02")
+    for c in ("a:one", "a:two"):
+        L.record(cfg, "net", c, "ok", quiet=True)
+    cs = L.load_state(cfg, "net")["concepts"]
+    # the teaching earned nothing and moved no clock: the same answers on the same days schedule alike
+    assert cs["a:one"]["stability"] == cs["a:two"]["stability"]
+    assert cs["a:one"]["interval"] == cs["a:two"]["interval"]
+
+
+def test_taught_help_says_the_cold_recall_is_scheduled(home, capsys):
+    """`taught --help` said 'no schedule'; taught schedules the first cold recall."""
+    import argparse
+    from kenloop import cli
+    subs = [a for a in cli.build_parser()._actions if isinstance(a, argparse._SubParsersAction)]
+    listing = [c.help for s in subs for c in s._choices_actions if c.dest == "taught"][0]
+    assert "no schedule" not in listing and "cold" in listing
+
+
+def test_a_taught_concept_due_for_its_first_recall_is_due_in_quiz_order_too(cfg, home, monkeypatch):
+    """Due listed a taught concept on its first cold recall day; quiz ranked it with the
+    never-studied ones (its rule read attempts only) and `fresh` counted it as never studied."""
+    from kenloop.core import quiz as QZ
+    from kenloop import loop
+    make_topic(cfg, home, "v", ["a :: Alpha :: x", "b :: Beta :: y"])
+    (home / "topics" / "v" / "questions.md").write_text(
+        "## a:alpha\n### Q: q1\n- **A:** a\n- **Type:** recall\n- **Ref:** r\n\n"
+        "## b:beta\n### Q: q2\n- **A:** b\n- **Type:** recall\n- **Ref:** r\n")
+    at(monkeypatch, "2030-01-01")
+    L.taught(cfg, "v", "b:beta", quiet=True)
+    at(monkeypatch, "2030-01-02")
+    state = L.load_state(cfg, "v")
+    assert [cid for cid, _c in L.due_list(cfg, "v")] == ["b:beta"]
+    assert QZ.select(state, n=2, bank_=L.load_bank(cfg, "v"))[0] == "b:beta"
+    fresh = next(r for r in loop.evaluate(cfg) if r["rule"] == "fresh")
+    assert fresh["detail"].startswith("1 banked")         # alpha only: beta was taught
+

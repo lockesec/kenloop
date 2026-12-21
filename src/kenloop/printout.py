@@ -19,7 +19,8 @@ studying for the exam can see what to skip. A session scaffold is prefilled with
 ideas and modes today's log rows touched, the day's `close` (three things, fuzzy point, felt) and
 what the next session opens on (the fuzzy point, then each idea taught today and when its first
 cold recall is due). Only a blank still exactly as the template wrote it is filled, so running it
-again after `ken close` fills an earlier scaffold without touching what the tutor wrote. HTML in the source is shown as text, never run. A PDF is made only
+again after `ken close` fills an earlier scaffold without touching what the tutor wrote.
+HTML in the source is shown as text, never run. A PDF is made only
 with --pdf and only when a Chrome or Chromium binary is on PATH; when none is, the run says so and
 the HTML is still there to print from a browser. Nothing here is evidence: no credit or schedule
 reads it.
@@ -334,14 +335,16 @@ def _dir(cfg, slug):
 
 _CELL = {"ideas": "| ideas | |", "mode": "| mode | |", "close": "| close | three from memory, fuzzy point, felt |"}
 _NEXT = re.compile(r"(## Next session opens on\n)(.*?)(\n*## The conversation)", re.S)
-_OURS = re.compile(r"^- (?:\*\*.*\*\* \(still fuzzy at the close\)|(?:first )?cold recall of .* \((?:re-)?taught today: no credit before then\)|recall .* cold \(re-taught today; due (?:since )?.*\))$")
+_OURS = re.compile(r"^- (?:\*\*.*\*\* \(still fuzzy at the close\)|"
+                   r"(?:first )?cold recall of .* \((?:re-)?taught today: no credit before then\)|"
+                   r"recall .* cold \(re-taught today; due (?:since )?.*\))$")
 
 
 def _cell(text: str) -> str:
     return " ".join(text.replace("|", "/").split())
 
 
-def today_facts(cfg, slug, sitting=1) -> dict:
+def today_facts(cfg, slug, sitting=1, close_index=None) -> dict:
     """What ken already knows about today's session of a topic, for the printout: the ideas the
     log touched (by name, first-touched order), the modes, the close (journal), and what the next
     session opens on (the fuzzy point, then each idea taught today with its first cold recall).
@@ -349,8 +352,9 @@ def today_facts(cfg, slug, sitting=1) -> dict:
     `sitting` is which of today's sittings the printout is for. Sitting N takes
     today's Nth close, never a later one. The log has no sitting boundary, so a later sitting takes
     its ideas, and the ideas whose recall it schedules, from its own close only, and leaves the
-    modes for the tutor; sitting 1 reads the whole day's log as before."""
-    from . import journal as J
+    modes for the tutor; sitting 1 reads the whole day's log as before. `close_index` (0-based,
+    among today's closes) names the close outright; `scaffold` passes the one the printout claims."""
+    from . import journal_rows as J
 
     today = H.today().isoformat()
     cons = L.load_state(cfg, slug)["concepts"]
@@ -367,7 +371,9 @@ def today_facts(cfg, slug, sitting=1) -> dict:
         m = r.get("mode") or "mode not recorded"
         modes[m] = modes.get(m, 0) + 1
     journal, j_damaged = J.read(cfg, slug)
-    closes = [r for r in journal if r["date"] == today][sitting - 1 : sitting]
+    todays = [r for r in journal if r["date"] == today]
+    closes = (todays[close_index : close_index + 1] if close_index is not None
+              else todays[sitting - 1 : sitting])
     for what, n in (("study log", len(damaged)), (J.LEDGER, len(j_damaged))):
         if n:       # left out of what is filled, and said so
             H.warn(f"warn: {n} damaged line(s) in the {what} are not in the scaffold (`{H.PROG} doctor`)")
@@ -418,7 +424,32 @@ def fill(md: str, facts: dict) -> tuple:
 
 
 _SITTING = re.compile(r"<!-- ken: sitting (\d+) of the day -->")
+_CLOSE_USED = re.compile(r"<!-- ken: close (\d+) of the day -->")
 _SUBJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+
+
+def _claim_close(cfg, slug, d, p, md, today):
+    """Which of today's closes (0-based) this session printout is filled from: the one it already
+    names, else the latest close of the day that no other printout of the day names. A morning
+    sitting that closed without a printout is then never read as the afternoon's. None: no close
+    is free (its own close is not recorded yet)."""
+    from . import journal_rows as J
+
+    mine = _CLOSE_USED.search(md)
+    if mine:
+        return int(mine.group(1)) - 1
+    n = sum(1 for r in J.read(cfg, slug)[0] if r["date"] == today)
+    used = set()
+    for q in (d.glob(f"session-{today}*.md") if d.is_dir() else ()):
+        if q != p and (m := _CLOSE_USED.search(H.read_text(q, "printout"))):
+            used.add(int(m.group(1)) - 1)
+    free = [i for i in range(n) if i not in used]
+    if not free:
+        return None
+    # an earlier printout that names no close (written before any close) takes the first free one
+    unnamed = sum(1 for q in (d.glob(f"session-{today}*.md") if d.is_dir() else ())
+                  if q != p and not _CLOSE_USED.search(H.read_text(q, "printout")))
+    return free[-1] if not unnamed else (free[unnamed] if unnamed < len(free) else None)
 
 
 def scaffold(cfg, slug, kind, subject="") -> int:
@@ -451,8 +482,13 @@ def scaffold(cfg, slug, kind, subject="") -> int:
     if kind == "session":
         m = _SITTING.search(md)
         sitting = int(m.group(1)) if m else 1
-        facts = today_facts(cfg, slug, sitting)
+        ci = _claim_close(cfg, slug, d, p, md, today)
+        if ci is not None and ci + 1 > sitting:   # an earlier sitting closed with no printout of its own
+            sitting = ci + 1
+        facts = today_facts(cfg, slug, sitting, ci)
         md, filled = fill(md, facts)
+        if "close" in filled and not _CLOSE_USED.search(md):
+            md = md.replace("\n\n", f"\n\n<!-- ken: close {ci + 1} of the day -->\n\n", 1)
     if existed and not filled:
         print(f"{rel} exists; nothing left to fill from the record (its blanks are filled, or today has no rows)")
         return OK

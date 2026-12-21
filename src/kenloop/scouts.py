@@ -104,6 +104,9 @@ class _Scouts:
                  "why": f"scouted {x['date']} ({x['kind']}): {x['why']}" + (f" [{x['url']}]" if x.get("url") else "")}
                 for x in open_scouts(cfg, slug, reached_only)]
 
+    def problems(self, cfg) -> list:
+        return read_scouts(cfg)[1]
+
     def check_source(self, cfg, source, rows) -> None:
         if source not in {f"scout:{x['id']}" for x in read_scouts(cfg)[0]}:
             raise UsageError(f"{source} is not a scouted offer (`{H.PROG} branch SLUG` lists them)")
@@ -140,7 +143,9 @@ def scout_cmd(cfg, slug, frm, line, why, url="", before=False, topic=False) -> i
 
 
 def doctor(cfg) -> list:
-    return [("NOT EVALUABLE", f"{LEDGER}: {p}") for p in read_scouts(cfg)[1]]
+    rows, problems = read_scouts(cfg)
+    return ([("NOT EVALUABLE", f"{LEDGER}: {p}") for p in problems]
+            + [("FINDING", f"{LEDGER}: {c}") for c in LG.id_clashes(rows)])
 
 
 def commands(groups) -> None:

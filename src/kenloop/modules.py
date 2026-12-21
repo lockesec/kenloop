@@ -6,7 +6,8 @@ job-search group. It adds its verbs there (or its own group, as `cert` does) and
 handler argparse chose; it holds no list of these verbs. Adding a command is one function in its
 module and, for a new module, one line here.
 
-The rest of the verbs still live in `cli.py`; they move onto this seam as their modules are split
+`init`, `doctor`, `next` and the `jobs` group are still built in `cli.py`; they move onto this seam as
+their modules are split
 The module standard (docs/modules.md) is written from what this turns out to be.
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ MODULES = (
     "kenloop.links",               # ken link, ken links: how concepts in different topics relate (lens model)
     "kenloop.proposals",           # ken propose, ken proposals: the tutor's proposed starts and the verdicts
     "kenloop.scouts",              # ken scout: predicted branches, offered and scored (scouts.jsonl)
+    "kenloop.curiosity",           # ken explore: ungraded curiosity entries and their bridges (curiosity.jsonl)
     "kenloop.certs",               # ken cert exam | passed | exam-date
     "kenloop.career.promote",      # ken jobs promote
 )
@@ -44,6 +46,17 @@ def rules() -> list:
         m = importlib.import_module(name)
         if hasattr(m, "rules"):
             out += m.rules()
+    return out
+
+
+def boards(cfg) -> list:
+    """Extra lines for `ken board` from every module that declares `board_lines(cfg) -> [str]`: the board
+    seam. A module with nothing to say returns []."""
+    out = []
+    for name in MODULES:
+        m = importlib.import_module(name)
+        if hasattr(m, "board_lines"):
+            out += m.board_lines(cfg)
     return out
 
 

@@ -9,6 +9,8 @@ from kenloop import cli
 from kenloop.career import facts as F
 from kenloop.core.errors import NotEvaluable
 
+from conftest import doctor, item
+
 SHEET = """# Facts
 ## Held
 - Python: 6 years in production
@@ -135,17 +137,17 @@ def test_graduate_emit_pastes_under_held(demo, capsys):
     facts = (demo / "facts.md").read_text()
     pasted = facts[: facts.index("## Held") + len("## Held\n")] + out
     assert F.holds("status codes", pasted) or any(
-        F.holds(l.split("-", 1)[1].split("(")[0].strip().lower(), pasted)
-        for l in out.splitlines() if l.startswith("- "))
+        F.holds(ln.split("-", 1)[1].split("(")[0].strip().lower(), pasted)
+        for ln in out.splitlines() if ln.startswith("- "))
 
 
 def test_doctor_reports_a_contradiction_and_a_missing_held_section(cfg, home, capsys):
     (home / "facts.md").write_text("## Held\n- REST\n- SQL, planned\n")
-    assert cli.main(["--home", str(home), "doctor"]) == 1
-    assert "under ## Held but qualified" in capsys.readouterr().out
+    code, d = doctor(home, capsys)
+    assert code == 1 and item(d, "facts-qualified")["line"] == 3
     (home / "facts.md").write_text("- REST\n")
-    assert cli.main(["--home", str(home), "doctor"]) == 2
-    assert "## Held" in capsys.readouterr().out
+    code, d = doctor(home, capsys)
+    assert code == 2 and "## Held" in item(d, "facts")["text"]
 
 
 def test_next_without_a_held_section_is_not_evaluable(cfg, home, capsys):

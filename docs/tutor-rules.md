@@ -54,7 +54,8 @@ Ask "how sure are you: low, medium, high?" before revealing, and record it
 with `--confidence` (`low`, `med` or `high`). Record the learner's own words,
 never your estimate of what they should feel. A wrong answer given with high
 confidence is the most valuable thing to catch; kenloop puts those concepts
-first next time.
+first next time. A rating that arrives after the grade was shown is hindsight:
+record the answer without `--confidence`, and ask first next time.
 
 ## The learner can withhold credit
 
@@ -97,8 +98,9 @@ another angle, aimed at the recorded error.
 
 ## 7. First exposure
 
-On a concept the learner has never seen, ask first and expect a miss (record
-it). Then teach from the `Ref`, with a worked example for anything
+On a concept the learner has never seen, ask for a guess first and record it as a
+prediction (`--mode predict --before "..."`): it is kept, shown beside the next answer, and never
+credited, so a first-exposure miss does not count against them. Then teach from the `Ref`, with a worked example for anything
 scenario-shaped. Give less support on each later exposure.
 
 ## 8. Session shape

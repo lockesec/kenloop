@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 from .. import __version__
 from ..core import home as H
+from ..core import text as TX
 from .ats import strip_html
 
 USER_AGENT = f"{H.NAME}/{__version__}"
@@ -106,33 +107,33 @@ def _open(req):
     return _OPENER.open(req, timeout=TIMEOUT)
 
 
-def _get_json(url: str):
-    host = urllib.parse.urlsplit(url).netloc
+def _fetch(req) -> bytes:
+    """Every board read: paced per host (MIN_INTERVAL), opened through `_open` (https, same host,
+    public), and read to at most MAX_BYTES. One body, so a hardening here is a hardening of every
+    fetcher."""
+    host = urllib.parse.urlsplit(req.full_url).netloc
     wait = MIN_INTERVAL - (time.monotonic() - _last_hit.get(host, -1e9))
     if wait > 0:
         time.sleep(wait)
     _last_hit[host] = time.monotonic()
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with _open(req) as r:
         body = r.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError(f"response larger than {MAX_BYTES} bytes")
+    return body
+
+
+def _get_json(url: str):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    body = _fetch(req)
     return json.loads(body.decode("utf-8"))
 
 
 def _post_json(url: str, payload: dict):
-    host = urllib.parse.urlsplit(url).netloc
-    wait = MIN_INTERVAL - (time.monotonic() - _last_hit.get(host, -1e9))
-    if wait > 0:
-        time.sleep(wait)
-    _last_hit[host] = time.monotonic()
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
                                  headers={"User-Agent": USER_AGENT, "Accept": "application/json",
                                           "Content-Type": "application/json"})
-    with _open(req) as r:
-        body = r.read(MAX_BYTES + 1)
-    if len(body) > MAX_BYTES:
-        raise ValueError(f"response larger than {MAX_BYTES} bytes")
+    body = _fetch(req)
     return json.loads(body.decode("utf-8"))
 
 
@@ -156,16 +157,9 @@ def iso_day(v) -> str | None:
         return None
 
 
-_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-
-
 def clean_text(s):
-    """Text with each lone surrogate (not encodable as UTF-8) and each terminal control character
-    (ESC, BEL, C1 codes: the start of a screen-clearing or title-setting sequence) replaced by U+FFFD.
-    Tab, newline and carriage return stay: they are layout."""
-    if not isinstance(s, str):
-        return s
-    return _CONTROL.sub("\ufffd", s)
+    """Fetched text made safe to store and show: ``core.text.clean_posting``."""
+    return TX.clean_posting(s)
 
 
 def _norm(board, org, ext_id, title, location, url, jd, **extra) -> dict:
@@ -370,16 +364,8 @@ _LD_JSON = re.compile(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", r
 
 def _get_text(url: str) -> str:
     """A page's HTML, paced per host like the JSON reads."""
-    host = urllib.parse.urlsplit(url).netloc
-    wait = MIN_INTERVAL - (time.monotonic() - _last_hit.get(host, -1e9))
-    if wait > 0:
-        time.sleep(wait)
-    _last_hit[host] = time.monotonic()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
-    with _open(req) as r:
-        body = r.read(MAX_BYTES + 1)
-    if len(body) > MAX_BYTES:
-        raise ValueError(f"response larger than {MAX_BYTES} bytes")
+    body = _fetch(req)
     return body.decode("utf-8", "replace")
 
 

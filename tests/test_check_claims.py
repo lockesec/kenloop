@@ -6,7 +6,7 @@ from kenloop import cli, loop
 from kenloop.career import facts as F
 from kenloop.career import jobs as J
 from kenloop.career import config as CC
-from conftest import run
+from conftest import doc_section, run
 
 
 def _cfg(tmp_path, facts_text, resume="REST and Docker\n", toml='[ats]\npacks = ["web"]\n'):
@@ -32,9 +32,13 @@ def _cfg_2(tmp_path, facts_text, resume="REST and Docker\n"):
 
 
 def _claims(cfg, capsys, resume="resumes/resume.md"):
-    capsys.readouterr()
-    rc = J.check_claims(cfg, resume)
-    return rc, capsys.readouterr().out
+    """check-claims as data: (code, the view)."""
+    d = J.check_claims_data(cfg, resume)
+    return d["code"], d
+
+
+def _evidence(d, kind=None) -> str:
+    return "\n".join(v["evidence"] for v in d["violations"] if kind in (None, v["kind"]))
 
 
 LEX = """name = "web"
@@ -79,9 +83,7 @@ def _cfg_4(tmp_path, facts_text="## Held\n- REST\n", resume="REST\n"):
 
 
 def _claims_2(cfg, capsys):
-    capsys.readouterr()
-    rc = J.check_claims(cfg, "resumes/resume.md")
-    return rc, capsys.readouterr().out
+    return _claims(cfg, capsys)
 
 
 NON_ENGLISH = ["São Paulo", "Łódź", "Ödön", "été", "está",
@@ -115,8 +117,8 @@ def test_an_equivalence_does_not_license_a_claim(cfg, home, capsys):
     cfg.equivalence = {"openapi": "rest"}
     (home / "facts.md").write_text("## Held\n- REST APIs\n")
     (home / "resumes" / "cv.md").write_text("OpenAPI specs for REST services")
-    assert J.check_claims(cfg, "resumes/cv.md") == 1
-    assert "openapi" in capsys.readouterr().out.lower()
+    d = J.check_claims_data(cfg, "resumes/cv.md")
+    assert d["code"] == 1 and [(v["term"].lower(), v["kind"]) for v in d["violations"]] == [("openapi", "equivalent")]
 
 
 def test_check_claims_checks_lexicon_terms_only_by_default(cfg, home, capsys):
@@ -128,19 +130,16 @@ def test_check_claims_checks_lexicon_terms_only_by_default(cfg, home, capsys):
 def test_counts_are_split_and_contradictions_name_line_and_cause(tmp_path, capsys):
     cfg, h = _cfg(tmp_path, "## Held\n- REST\n- Learning Kubernetes\n- Docker, planned\n",
                   resume="REST\nDocker\n")
-    rc = J.check_claims(cfg, "resumes/resume.md")
-    out = capsys.readouterr().out
-    assert rc == 1
-    assert "checked 2 resume term(s): 1 violation(s); 1 sheet contradiction(s)" in out
-    assert "SHEET CONTRADICTION facts.md line 3: - Learning Kubernetes" in out
-    assert "qualifier 'Learning'" in out
+    d = J.check_claims_data(cfg, "resumes/resume.md")
+    assert d["code"] == 1 and d["checked"] == 2 and len(d["violations"]) == 1
+    assert [(b["line"], b["text"]) for b in d["sheet"]] == [(3, "- Learning Kubernetes")]
+    assert "qualifier 'Learning'" in d["sheet"][0]["why"]
 
 
 def test_heading_inherited_qualifier_prints_the_heading(tmp_path, capsys):
     cfg, h = _cfg(tmp_path, "## Held\n### Learning\n- REST\n", resume="REST\n")
-    rc = J.check_claims(cfg, "resumes/resume.md")
-    out = capsys.readouterr().out
-    assert rc == 1 and "contradiction" in out and "### Learning" in out
+    rc, d = _claims(cfg, capsys)
+    assert rc == 1 and d["violations"][0]["kind"] == "contradiction" and "### Learning" in _evidence(d)
     loop.doctor(cfg)
     assert "### Learning" in capsys.readouterr().out
 
@@ -149,8 +148,8 @@ def test_the_document_title_above_held_disqualifies_nothing(tmp_path, capsys):
     sheet = "# Facts (work in progress)\n\n## Held\n- REST\n- Docker\n"
     assert F.holds("rest", sheet) and F.holds("docker", sheet) and F.contradictions(sheet) == []
     cfg, h = _cfg(tmp_path, sheet)
-    assert J.check_claims(cfg, "resumes/resume.md") == 0
-    assert "0 violation(s); 0 sheet contradiction(s)" in capsys.readouterr().out
+    d = J.check_claims_data(cfg, "resumes/resume.md")
+    assert d["code"] == 0 and d["violations"] == [] and d["sheet"] == []
 
 
 def test_jobs_check_names_the_real_cause(tmp_path, capsys):
@@ -165,28 +164,27 @@ def test_jobs_check_names_the_real_cause(tmp_path, capsys):
 @pytest.mark.parametrize("text", [w for w in NON_ENGLISH if w not in ("熟悉Docker部署",)])
 def test_non_english_words_keep_check_claims_clean(tmp_path, capsys, text):
     cfg, _h = _cfg_4(tmp_path, resume=f"REST in {text}\n")
-    rc, out = _claims_2(cfg, capsys)
-    assert rc == 0 and "suspicious" not in out, out
+    rc, d = _claims_2(cfg, capsys)
+    assert rc == 0 and d["violations"] == [], d
 
 
 def test_a_middle_dot_inside_a_word_makes_check_claims_exit_1(tmp_path, capsys):
     cfg, _h = _cfg_4(tmp_path, resume="REST Dock·er\n")
-    rc, out = _claims_2(cfg, capsys)
-    assert rc == 1 and "suspicious-characters" in out and "U+00B7" in out
+    rc, d = _claims_2(cfg, capsys)
+    assert rc == 1 and "U+00B7" in _evidence(d, "suspicious-characters")
 
 
 def test_check_claims_names_the_control_character(tmp_path, capsys):
     cfg, _h = _cfg_4(tmp_path, resume="REST Doc\x07ker\n")
-    rc, out = _claims_2(cfg, capsys)
-    assert rc == 1 and "U+0007" in out
+    rc, d = _claims_2(cfg, capsys)
+    assert rc == 1 and "U+0007" in _evidence(d)
 
 
 def test_typography_sentence_passes_check_claims(tmp_path, capsys):
     cfg, _h = _cfg_5(tmp_path, "## Held\n- REST\n- Docker\n- Python\n- Services\n",
                    "Built services with “Docker” and Python.\n")
-    capsys.readouterr()
-    rc = J.check_claims(cfg, "resumes/resume.md")
-    assert rc == 0 and "suspicious" not in capsys.readouterr().out
+    rc, d = _claims(cfg, capsys)
+    assert rc == 0 and d["violations"] == []
 
 
 def test_a_disguised_term_joined_to_a_neighbour_makes_check_claims_exit_1(tmp_path, capsys):
@@ -231,21 +229,22 @@ def test_control_nothing_unheld_prints_no_such_line(home, capsys):
 
 def test_closed_comment_hides_and_is_named(tmp_path, capsys):
     cfg, _h = _cfg_2(tmp_path, "## Held\n- REST\n<!--\n- Docker\n-->\n")
-    rc, out = _claims(cfg, capsys)
-    assert rc == 1 and "hidden by a comment at facts.md line 4" in out and "not in facts.md" not in out
+    rc, d = _claims(cfg, capsys)
+    assert rc == 1 and [v["kind"] for v in d["violations"]] == ["hidden"]
+    assert "hidden by a comment at facts.md line 4" in _evidence(d)
 
 
 def test_closed_fence_hides_and_is_named(tmp_path, capsys):
     cfg, _h = _cfg_2(tmp_path, "## Held\n- REST\n```\n- Docker\n```\n")
-    rc, out = _claims(cfg, capsys)
-    assert rc == 1 and "hidden by a fence at facts.md line 4" in out
+    rc, d = _claims(cfg, capsys)
+    assert rc == 1 and "hidden by a fence at facts.md line 4" in _evidence(d, "hidden")
 
 
 def test_unclosed_comment_note_in_check_claims(tmp_path, capsys):
     cfg, _h = _cfg_2(tmp_path, "## Held\n- REST\n<!-- oops\n- Docker\n")
-    rc, out = _claims(cfg, capsys)
-    assert rc == 1 and "hidden by a comment at facts.md line 4" in out
-    assert "never closes" in out and "line 3" in out
+    rc, d = _claims(cfg, capsys)
+    assert rc == 1 and "hidden by a comment at facts.md line 4" in _evidence(d, "hidden")
+    assert d["unclosed"] == [{"what": "<!-- comment", "line": 3}]
 
 
 def test_jobs_check_names_hidden_cause(tmp_path, capsys):
@@ -282,3 +281,46 @@ def test_resume_disguise_still_exits_one_in_jobs_check(tmp_path, capsys):
     capsys.readouterr()
     rc = J.check(cfg, slug)
     assert rc == 1 and "suspicious-characters (resume)" in capsys.readouterr().out
+
+
+def test_a_role_slug_checks_the_resume_the_role_names(tmp_path, capsys):
+    """Every other `jobs` verb takes the role slug; check-claims took only a path and answered a slug
+    with "resume X not found". A slug now resolves to the role's resume (its `resume` field, else the
+    one `jobs check` last measured), and the output names the file it checked."""
+    from kenloop.career import roles as R
+    cfg, h = _cfg(tmp_path, "## Held\n- REST\n- Docker\n")
+    (h / "tailored").mkdir()
+    (h / "tailored" / "acme.md").write_text("REST and Docker\n")
+    slug, _ = J.intake(cfg, "Acme", "Dev", jd="REST")
+    m = R.load(cfg, slug)
+    m["resume"] = "tailored/acme.md"
+    R.save(cfg, slug, m)
+    rc, d = _claims(cfg, capsys, resume=slug)
+    assert rc == 0 and d["named_by_role"] == {"role": slug, "resume": "tailored/acme.md"}
+
+
+def test_an_unknown_name_says_a_path_or_a_role_slug_is_wanted(tmp_path, capsys):
+    cfg, h = _cfg(tmp_path, "## Held\n- REST\n")
+    with pytest.raises(J.NotEvaluable) as e:
+        J.check_claims(cfg, "no-such-thing")
+    assert "role slug" in str(e.value) and "path" in str(e.value)
+
+
+def test_a_role_with_no_resume_named_says_so(tmp_path, capsys):
+    cfg, h = _cfg(tmp_path, "## Held\n- REST\n")
+    slug, _ = J.intake(cfg, "Acme", "Dev", jd="REST")
+    with pytest.raises(J.NotEvaluable) as e:
+        J.check_claims(cfg, slug)
+    assert slug in str(e.value) and "names no resume" in str(e.value)
+
+
+def test_every_check_claims_json_field_is_documented(tmp_path, capsys):
+    import re
+    section = doc_section("jobs check-claims RESUME --json")
+    named = set(re.findall(r"`(\w+)`", section))
+    cfg, _h = _cfg_2(tmp_path, "## Held\n- REST\n- Learning Kubernetes\n<!-- oops\n- Docker\n")
+    rc, d = _claims(cfg, capsys)
+    assert d["violations"] and d["sheet"] and d["unclosed"], d
+    keys = set(d) | set(d["violations"][0]) | set(d["sheet"][0]) | set(d["unclosed"][0])
+    assert keys <= named, f"undocumented: {sorted(keys - named)}"
+    assert {"role", "resume"} <= named

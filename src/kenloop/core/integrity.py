@@ -28,7 +28,7 @@ def rename(cfg, slug, old: str, new: str) -> int:
     L.need_topic(cfg, slug)
     d = L.tdir(cfg, slug)
     syl = d / "syllabus.md"
-    ids = {c["cid"] for c in L.parse_syllabus(H.read_text(syl, "syllabus"))} if syl.exists() else set()
+    ids = {c["cid"] for c in L.parse_syllabus(L.read_syllabus(cfg, slug))}
     if old == new:
         raise UsageError("the old and new ids are the same")
     if new not in ids:
@@ -68,12 +68,12 @@ def rename(cfg, slug, old: str, new: str) -> int:
         nb = re.sub(rf"^## {re.escape(old)}[ \t]*$", f"## {new}", b, flags=re.M)
         if nb != b:
             H.write_text(bank, nb)
-    note_old, note_new = (d / "foundations" / (x.replace(":", "--") + ".md") for x in (old, new))
+    note_old, note_new = (L.note_file(d, x) for x in (old, new))
     if note_old.is_file() and not note_new.exists():
         note_old.rename(note_new)
     cons.pop(old, None)
     L.save_state(cfg, slug, state)
-    L.sync(cfg, slug, quiet=True)
+    L.sync(cfg, slug, quiet=True, verdict=False)
     code = rebuild(cfg, slug)
     links = ("links updated in syllabus.md; " if linked != text else "") + \
             (f"before: links updated in {', '.join(others)}; " if others else "")
@@ -190,7 +190,7 @@ def move(cfg, slug, concept: str, dest: str, domain: str | None = None) -> int:
         old_text = H.read_text(ts, "syllabus")
         out = [_relink(ln, f"{slug}/{cid}", new if t == dest else f"{dest}/{new}") for ln in old_text.splitlines()]
         if any(g for _l, g in out):
-            H.write_text(ts, "\n".join(l for l, _g in out) + "\n")
+            H.write_text(ts, "\n".join(ln for ln, _g in out) + "\n")
             unlinked += [f"{t}: {g}" for _l, gs in out for g in gs]
     bank, dbank = src / "questions.md", dst / "questions.md"
     if bank.exists():
@@ -201,8 +201,8 @@ def move(cfg, slug, concept: str, dest: str, domain: str | None = None) -> int:
             had = H.read_text(dbank, "question bank") if dbank.exists() else ""
             H.write_text(dbank, (had.rstrip("\n") + "\n\n" if had.strip() else "") + section.rstrip("\n") + "\n")
             H.write_text(bank, (b[:m.start()] + b[m.end():]).rstrip("\n") + "\n")
-    note_old = src / "foundations" / (cid.replace(":", "--") + ".md")
-    note_new = dst / "foundations" / (new.replace(":", "--") + ".md")
+    note_old = L.note_file(src, cid)
+    note_new = L.note_file(dst, new)
     if note_old.is_file() and not note_new.exists():
         note_new.parent.mkdir(parents=True, exist_ok=True)
         note_old.rename(note_new)

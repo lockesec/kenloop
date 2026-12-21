@@ -10,6 +10,7 @@ import sys
 from collections import Counter
 
 from . import home as H
+from . import text as TX
 from . import learn as L
 from .errors import (
     DRIFT,
@@ -44,7 +45,8 @@ def select(state, n=5, weak=False, concept=None, bank_=None, waiting=(), seen_to
         return 0 if (due and banked) else 1 if banked else 2
     # within a tier, a concept the study graph says waits (its pieces, what comes before it, or a
     # lower ladder rung not climbed yet) comes after the ready ones: it is asked, never hidden
-    order = sorted((cid for cid in cons if cid not in seen_today), key=lambda cid: (tier(cid), cid in waiting, -confident_misses(cons[cid]),
+    order = sorted((cid for cid in cons if cid not in seen_today),
+                   key=lambda cid: (tier(cid), cid in waiting, -confident_misses(cons[cid]),
                                           cons[cid].get("streak", 0),
                                           -len(L.open_errors(cons[cid])), cons[cid].get("last_seen", ""), cid))
     if weak:
@@ -91,22 +93,40 @@ def dominant_etype(c):
     return sorted(k for k, v in cnt.items() if v == top)[0] if top >= 2 else None
 
 
+def log_check(cfg, slug, state=None) -> dict:
+    """How far a view derived from concepts.json can be trusted, as data and without a word on
+    stderr: `damaged_rows` (log rows not read), `drift` (concepts the shown state disagrees with
+    the log on), `unsynced` (syllabus lines the state does not hold yet) and `code` (OK,
+    NOT_EVALUABLE for damage or unsynced lines, DRIFT for drift)."""
+    drifted, problems = L.audit(cfg, slug, state)
+    new = L.unsynced(cfg, slug, state)
+    return {"damaged_rows": len(problems), "drift": list(drifted), "unsynced": new,
+            "code": NOT_EVALUABLE if problems or new else DRIFT if drifted else OK}
+
+
+def warn_log(slug, chk) -> None:
+    """The warning line for a ``log_check`` that is not OK."""
+    if chk.get("unsynced"):
+        H.warn(f"{slug}: NOT EVALUABLE: {len(chk['unsynced'])} concept(s) in syllabus.md are not synced yet, so "
+               f"what was shown leaves them out; `{H.PROG} sync {slug}`")
+    if chk["damaged_rows"]:
+        H.warn(f"{slug}: {chk['damaged_rows']} damaged log row(s): what was shown was derived without them and may "
+               f"not match the record; run `{H.PROG} validate {slug}` or `rebuild {slug} --check`")
+    elif chk["drift"]:
+        drifted = chk["drift"]
+        H.warn(f"{slug}: DRIFT: {len(drifted)} concept(s) shown disagree with the log "
+               f"({', '.join(drifted[:5])}{', ...' if len(drifted) > 5 else ''}); `{H.PROG} rebuild {slug}`")
+
+
 def log_verdict(cfg, slug, state=None) -> int:
     """The integrity line every display ends on. The views (`due`, `quiz`, `mastery`, `board`, ...)
     print from the derived concepts.json, so what they showed is only as good as its agreement with
     the log: OK when the log reads in full and a replay matches; a damaged log row warns and exits
     2 (the record was not read in full); drift warns and exits 3, as `rebuild --check` would. They
     still print first: a learner with a damaged file can see what they hold, and is told it."""
-    drifted, problems = L.audit(cfg, slug, state)
-    if problems:
-        H.warn(f"{slug}: {len(problems)} damaged log row(s): what was shown was derived without them and may "
-               f"not match the record; run `{H.PROG} validate {slug}` or `rebuild {slug} --check`")
-        return NOT_EVALUABLE
-    if drifted:
-        H.warn(f"{slug}: DRIFT: {len(drifted)} concept(s) shown disagree with the log "
-               f"({', '.join(drifted[:5])}{', ...' if len(drifted) > 5 else ''}); `{H.PROG} rebuild {slug}`")
-        return DRIFT
-    return OK
+    chk = log_check(cfg, slug, state)
+    warn_log(slug, chk)
+    return chk["code"]
 
 
 def quiz(cfg, slug, n=5, weak=False, concept=None) -> int:
@@ -139,16 +159,23 @@ class _Quit(Exception):
 
 
 def _ask(prompt, inp, out):
-    out.write(prompt)
-    out.flush()
-    try:
-        line = inp.readline()
-    except UnicodeDecodeError as e:
-        raise NotEvaluable(f"the input is not valid UTF-8 ({e.reason} at offset {e.start}); answers already "
-                           "given are on the log") from e
-    if not line:
-        raise _Quit
-    line = line.strip()
+    """One typed line. A line holding a terminal control or bidirectional character is asked again:
+    the command line refuses those, and a note typed here goes to the same log."""
+    while True:
+        out.write(prompt)
+        out.flush()
+        try:
+            line = inp.readline()
+        except UnicodeDecodeError as e:
+            raise NotEvaluable(f"the input is not valid UTF-8 ({e.reason} at offset {e.start}); answers already "
+                               "given are on the log") from e
+        if not line:
+            raise _Quit
+        line = line.strip()
+        bad = TX.unsafe_chars(line) + (["U+000D"] if "\r" in line else [])
+        if not bad:
+            break
+        out.write(f"  that holds a control or bidirectional character ({', '.join(bad)}); type it again\n")
     if line.lower() == "q":
         raise _Quit
     return line

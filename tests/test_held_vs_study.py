@@ -35,3 +35,14 @@ def test_a_mastered_career_concept_and_an_unrelated_skill_are_quiet(cfg, home, m
         monkeypatch.setenv("KENLOOP_TODAY", day)
         L.record(cfg, "ops", "d:docker", "ok", quiet=True)
     assert G.held_vs_study(CC.load(home), "## Held\n- Docker\n- Terraform\n") == []
+
+
+# --- a concept name inside a longer name does not match ----------------------------------------------
+
+def test_a_concept_name_inside_a_longer_capitalised_name_does_not_match():
+    from kenloop.career import graduate as G
+    line = "SentinelOne owner: Singularity Control, Ranger"
+    assert G._only_inside_a_longer_name("Singularity", line)
+    assert not G._only_inside_a_longer_name("Docker", "Docker, Kubernetes")
+    assert not G._only_inside_a_longer_name("Singularity", "Singularity Control and the singularity itself")
+

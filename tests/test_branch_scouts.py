@@ -94,3 +94,19 @@ def test_recall_ignores_branches_made_before_scouting_on_the_same_day(t):
     assert sc["kept"] == 0 and sc["unscouted"] == []
     O.branch(t, "t", "m:models", "m :: Later :: raised after scouting", by="learner")
     assert S.scout_score(t, B.read(t)[0], "t")["unscouted"] == ["m :: Later :: raised after scouting"]
+
+
+def test_a_damaged_scouts_ledger_is_said_wherever_offers_are_read(t, home, capsys):
+    """An unreadable scout can be the offer: the views used to list the rest, exit 0 and say nothing."""
+    S.scout_cmd(t, "t", "m:models", "m :: Tokens :: what a token is", "w")
+    L.record(t, "t", "m:models", "ok", quiet=True)
+    views = (["branch", "t"], ["branch"], ["session", "t"], ["session", "t", "--json"], ["talk", "t", "m:models"])
+    for argv in views:
+        assert "scouts.jsonl line" not in "".join(run(home, *argv, capsys=capsys)[1]), argv
+    with (home / S.LEDGER).open("a") as f:
+        f.write("{broken\n")
+    for argv in views:
+        code, out = run(home, *argv, capsys=capsys)
+        assert "scouts.jsonl line 2" in out.out, argv
+        assert code == (0 if argv[0] == "talk" else 2), argv
+    assert "damaged" in run(home, "next", "--all", capsys=capsys)[1].out

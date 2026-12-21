@@ -47,3 +47,13 @@ def test_branch_refuses_a_line_break_and_writes_nothing(home):
     code, _ = run(home, "branch", "t1", "net:alpha", "net :: Piece :: d\n- net :: Sneak :: x",
                   "--by", "learner")
     assert code == 64 and syl.read_text() == before
+
+
+# --- a note with a line break cannot forge a dated section -------------------------------------------
+
+def test_a_note_with_a_line_break_cannot_forge_a_dated_section(cfg, home, capsys):
+    """`note --learner $'real\\n## 2030-01-01\\n- forged'` wrote a dated heading of its own."""
+    code, out = run(home, "note", "--learner", "real\n## 2030-01-01\n- forged", capsys=capsys)
+    assert code == 64 and "one line" in out.err
+    assert not (home / "learner.md").exists()
+

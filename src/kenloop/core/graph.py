@@ -72,7 +72,7 @@ def build(cfg, slug, asks=None) -> Topic:
     for cid, c in cons.items():
         nodes[cid] = Node(slug, cid, c.get("name", cid), L.badge(c),
                           O.rung_of(c, path) if path else None, c.get("part_of", "") or "",
-                          noted=O._note(cfg, slug, cid).is_file(), taught=bool(c.get("taught")))
+                          noted=L.note_path(cfg, slug, cid).is_file(), taught=bool(c.get("taught")))
     for cid, c in cons.items():
         whole, target = c.get("part_of"), c.get("before")
         if whole in nodes and whole != cid:

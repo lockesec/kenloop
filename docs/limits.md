@@ -4,7 +4,7 @@
 
 - **Whether it makes you learn better: not measured.** The learning rules come from published research ([references](references.md)). Nothing here compares people using kenloop with people who are not. It has had one serious learner, its author, and one learner cannot show this.
 - **The record: checked.** Views are checked against a replay of the log, and every view exits 3 if they disagree. The tests cover the credit rules, and the study home's log is plain text you can read.
-- **Scheduling: compared with the reference.** `benchmarks/fsrs_parity.py` compares its FSRS-6 scheduler with the reference implementation. [DESIGN.md](../DESIGN.md) records the differences. The default parameters come from other people's reviews, not yours.
+- **Scheduling: compared with the reference.** `benchmarks/fsrs_parity.py` compares its FSRS-6 scheduler with the reference implementation. [DESIGN.md](../DESIGN.md) records the differences. The default parameters come from other people's reviews, not yours: `ken calibration` compares the recall they predicted at each of your reviews with what you recalled, and names no verdict before 200 reviews.
 
 ## Known holes
 

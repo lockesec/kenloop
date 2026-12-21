@@ -22,6 +22,8 @@ from ..core.errors import (
 from . import ats
 from . import demand as DM
 from . import digest as D
+from .drift import (jd_sha, load_coverage, rescore_hint, score_drift,  # noqa: F401  (J.x, moved 313.m1)
+                    stored_jd_sha as _stored_jd_sha)
 from . import facts as F
 from . import roles as R
 from . import sources as S
@@ -56,10 +58,7 @@ _write_text = H.write_text
 def _date(s: str, what: str) -> str:
     if not s:
         return ""
-    try:
-        return H.iso_date(s).isoformat()
-    except ValueError as e:
-        raise UsageError(f"{what} {s!r} is not YYYY-MM-DD") from e
+    return H.parse_day_arg(s, what).isoformat()
 
 
 # --- intake / discover ------------------------------------------------------
@@ -115,7 +114,8 @@ def intake(cfg, company, role, jd=None, url="", job_id="", location="", salary="
         R.history(meta, "refreshed (--force)")
     card = SCORECARD.format(company=company, role=role, slug=slug, prog=H.PROG)
     if old is None:
-        _create_role(cfg, d, ats.strip_html(jd, structure=True).strip() + "\n" if jd is not None and jd.strip() else "", card, meta)
+        _create_role(cfg, d, ats.strip_html(jd, structure=True).strip() + "\n" if jd is not None and jd.strip() else "",
+                     card, meta)
         return slug, True
     if jd is not None and jd.strip():
         _write_text(d / "jd.txt", ats.strip_html(jd, structure=True).strip() + "\n")
@@ -123,65 +123,6 @@ def intake(cfg, company, role, jd=None, url="", job_id="", location="", salary="
         _write_text(d / "scorecard.md", card)
     R.save(cfg, slug, meta)
     return slug, True
-
-
-def jd_sha(text: str) -> str:
-    """A hash of the text with whitespace normalised (runs collapsed, lines stripped, blank lines
-    and CRLF differences gone), so re-spacing a posting is not a change to it."""
-    import hashlib
-    lines = (re.sub(r"[ \t\u00a0\u2007\u202f]+", " ", ln).strip() for ln in (text or "").splitlines())
-    return hashlib.sha256("\n".join(ln for ln in lines if ln).encode("utf-8")).hexdigest()[:16]
-
-
-def _stored_jd_sha(cfg, slug):
-    jd_file = R.role_dir(cfg, slug) / "jd.txt"
-    text = H.read_text(jd_file, "posting") if jd_file.exists() else ""
-    return jd_sha(text) if text.strip() else None
-
-
-def _scored_on(meta):
-    """The day of the latest score: `scored_on` when the score pinned it, else the newest
-    "scored" line in the history (a score older than the pin)."""
-    if meta.get("scored_on"):
-        return meta["scored_on"]
-    for h in reversed(meta.get("history", [])):
-        m = re.match(r"(\d{4}-\d{2}-\d{2}) scored ", h)
-        if m:
-            return m.group(1)
-    return None
-
-
-def score_drift(cfg, slug, meta) -> tuple:
-    """Whether a role's fit score still describes its posting. Returns (reasons, unpinned):
-    `reasons` lists why the score is stale (the stored posting text is not the text that was
-    scored, or the board reported a changed posting after the score); `unpinned` is set when the
-    score predates pinning, so whether the posting moved under it cannot be told. A role with no
-    score has nothing to drift: ([], None).
-
-    Why (2026-11-20): a role scored 4.7 as "Vulnerability Management Analyst" was rewritten as
-    "Threat Exposure Analyst" with AWS and data science required, its stored text replaced, and
-    it was built and sent on the old score."""
-    if meta.get("fit_score") is None:
-        return [], None
-    reasons = []
-    on = _scored_on(meta)
-    pinned = meta.get("scored_jd_sha")
-    now = _stored_jd_sha(cfg, slug)
-    if pinned and now and pinned != now:
-        reasons.append(f"the stored posting text is not the text scored on {on or 'an unknown day'}")
-    changed = meta.get("board_changed")
-    if changed and (on is None or changed >= on):
-        reasons.append(f"the board reported a changed posting on {changed}"
-                       + (f", on or after the score on {on}" if on else ""))
-    unpinned = None
-    if not pinned and not reasons:
-        unpinned = (f"scored {on or 'on an unknown day'} before scores pinned the posting text: "
-                    "whether the posting changed since cannot be told; re-read it, then re-score")
-    return reasons, unpinned
-
-
-def rescore_hint(slug) -> str:
-    return f"re-read the posting, then `{H.PROG} jobs score {slug} --fit N` to re-pin it"
 
 
 def _dupe_key(cfg, org: str, title: str, location: str) -> tuple:
@@ -305,7 +246,8 @@ def discover(cfg, board=None, org=None, all_targets=False, keyword=None, do_inta
                 reposted_from = dslug
                 print(f"REPOSTED {p['board']}:{p['org']}  {p['ext_id'] or '-'} {p['title']}: was {dslug} ({why})")
             if p.get("sanitised"):
-                print(f"NOTE    {p['board']}:{p['org']}  {p['ext_id'] or '-'}  {p['title']}: a lone surrogate or control character in "
+                print(f"NOTE    {p['board']}:{p['org']}  {p['ext_id'] or '-'}  {p['title']}: "
+                      f"a lone surrogate or control character in "
                       f"{', '.join(p['sanitised'])} was replaced with U+FFFD")
             if do_intake and not known and cfg.wants:
                 probe = {"role": p["title"], "location": p["location"], "workplace": p.get("workplace"),
@@ -419,7 +361,7 @@ def reconcile(cfg, board=None, org=None, all_targets=True) -> int:
             continue
         key = (meta.get("board"), meta.get("org"))
         keys = [key] if key in live or key in unread else \
-            [k for k in (*live, *unread) if D._same_org(meta, {"org": k[1]})]
+            [k for k in (*live, *unread) if D.same_org(meta, {"org": k[1]})]
         if not keys:
             unplaced.append((slug, f"{meta.get('company') or '?'} is on no [sources] board"))
             continue
@@ -427,7 +369,7 @@ def reconcile(cfg, board=None, org=None, all_targets=True) -> int:
             on_unread += 1                              # absence on a board we could not read proves nothing
             continue
         checked += 1
-        if not any(D._id_match(meta["job_id"], e) for k in keys for e in live[k]):
+        if not any(D.id_match(meta["job_id"], e) for k in keys for e in live[k]):
             meta["posting_gone"] = H.today().isoformat()
             R.history(meta, "posting no longer listed on " + ", ".join(f"{b}:{o}" for b, o in keys))
             R.save(cfg, slug, meta)
@@ -625,8 +567,7 @@ def resolve_resume(cfg, meta, explicit=None):
     if cfg.profile.get("resume"):
         named.append(("[profile] resume", cfg.profile["resume"]))
     for what, c in named + [("", x) for x in ("resumes/resume.md", "resumes/resume.txt", "resumes/resume.tex")]:
-        p = H.Path(c).expanduser()
-        p = p if p.is_absolute() else cfg.home / p
+        p = H.home_path(cfg.home, c)
         if p.is_file():
             return p
         if what:                  # a pointer that was written down is never skipped for another file
@@ -634,26 +575,20 @@ def resolve_resume(cfg, meta, explicit=None):
     return None
 
 
-def load_coverage(cfg, slug):
-    """coverage.json, None if absent; NOT EVALUABLE if its fields have the wrong types."""
-    p = R.role_dir(cfg, slug) / "coverage.json"
-    cov = H.read_json(p, "coverage")
-    if cov is None:
-        return None
-    ok = (isinstance(cov, dict) and isinstance(cov.get("pct"), (int, float)) and not isinstance(cov.get("pct"), bool)
-          and all(isinstance(cov.get(k), int) for k in ("covered", "denom"))
-          and isinstance(cov.get("present"), list) and isinstance(cov.get("equiv"), list)
-          and isinstance(cov.get("missing"), list)
-          and all(isinstance(m, dict) and isinstance(m.get("term"), str) and isinstance(m.get("held"), bool)
-                  for m in cov["missing"]))
-    if not ok:
-        raise NotEvaluable(f"{p} is damaged (wrong field types); re-run `{H.PROG} jobs check {slug}`")
-    return cov
+def _input_name(cfg, p, absolute: bool) -> str:
+    """How an input is named in the digest: its place in the home, or its file name outside it. A full path
+    made every report stale once the home was copied or moved, or read by a second install of ken."""
+    p = H.Path(p).resolve()
+    if absolute:
+        return str(p)
+    home = cfg.home.resolve()
+    return p.relative_to(home).as_posix() if p.is_relative_to(home) else p.name
 
 
-def coverage_inputs(cfg, slug, resume_path) -> str:
+def coverage_inputs(cfg, slug, resume_path, absolute=False) -> str:
     """A digest of everything a coverage report was computed from: the posting,
-    the resume, the facts sheet, the config and the lexicon packs."""
+    the resume, the facts sheet, the config and the lexicon packs. `absolute`: as reports written
+    before 2026-12-21 have it, with full paths."""
     import hashlib
     h = hashlib.sha256()
     paths = [R.role_dir(cfg, slug) / "jd.txt", resume_path, cfg.facts, cfg.home / "config.toml"]
@@ -669,7 +604,7 @@ def coverage_inputs(cfg, slug, resume_path) -> str:
         except (OSError, UnicodeDecodeError):
             h.update(b"<inputs unreadable>")
     for p in paths:
-        h.update(str(H.Path(p).resolve()).encode())
+        h.update(_input_name(cfg, p, absolute).encode())
         try:
             h.update(H.Path(p).read_bytes())
         except OSError:
@@ -691,7 +626,7 @@ def coverage_stale(cfg, slug, cov) -> bool:
             named = None
     if named is not None and H.Path(named).resolve() != rp.resolve():
         return True
-    return cov.get("inputs") != coverage_inputs(cfg, slug, rp)
+    return cov.get("inputs") not in (coverage_inputs(cfg, slug, rp), coverage_inputs(cfg, slug, rp, absolute=True))
 
 
 _ORG_SUFFIXES = ("security", "technologies", "technology", "labs", "software", "systems", "inc",
@@ -780,7 +715,7 @@ def check(cfg, slug, resume=None) -> int:
         print("  stated on the resume but not held (counted as covered, but not a claim you can make): "
               + "; ".join(f"{t} ({why})" for t, why in unheld) + f"; run `{H.PROG} jobs check-claims {rel}`")
     for where, sp, t in odd:
-        print(f"  VIOLATION suspicious-characters ({where}) {sp.shown}: {_suspicion(sp, t)}")
+        print(f"  VIOLATION suspicious-characters ({where}) {sp.shown}: {suspicion(sp, t)}")
     for where, sp, t in posting_odd:
         # third-party text: you cannot retype it, so it is a warning and does not change the exit code
         print(f"  WARNING suspicious-characters ({where}) {sp.shown}: {_posting_suspicion(sp, t)}")
@@ -883,7 +818,7 @@ BRIEF_RULES = f"""## Rules for whoever writes from this brief
 """
 
 
-def _evidence(term: str, facts: str, lex) -> list:
+def term_evidence(term: str, facts: str, lex) -> list:
     """The unqualified `## Held` lines of facts.md that hold `term` (under any spelling)."""
     out = []
     for b in F.analyse(facts).blocks:
@@ -962,7 +897,7 @@ def brief(cfg, slug) -> int:
     out += ["", "## You hold", "", "Each with the facts.md line that holds it:", ""]
     for t in terms:
         if t.lower() in held:
-            ev = _evidence(t.lower(), facts, lex)
+            ev = term_evidence(t.lower(), facts, lex)
             out.append(f"- {t.lower()}: " + (" / ".join(f'"{e}"' for e in ev) if ev else "(held)"))
     if not held:
         out.append("- (nothing this posting asks for)")
@@ -1026,7 +961,7 @@ def status(cfg, slug, state, date=None, note="", stage=None, reason=None, probed
 
 # --- views --------------------------------------------------------------------
 
-def _days_to(deadline: str, today):
+def days_to(deadline: str, today):
     try:
         return (_dt.date.fromisoformat(deadline) - today).days
     except (TypeError, ValueError):
@@ -1081,7 +1016,7 @@ def rank(cfg) -> int:
     sl = shortlist(cfg, roles)
     print(f"## Apply now: fit >= {cfg.bar} ({len(sl)})")
     for s, m in sl:
-        dl = _days_to(m.get("deadline"), today)
+        dl = days_to(m.get("deadline"), today)
         soon = f"  DEADLINE in {dl}d" if dl is not None and 0 <= dl <= cfg.deadline_days else ""
         print(f"  {s}  fit {m.get('fit_score')}  cov {m.get('coverage_pct', '-')}%{soon}")
     below = [(s, m) for s, m in roles if m.get("status") in R.WORK_QUEUE
@@ -1146,6 +1081,9 @@ def org_report(cfg, org: str) -> int:
     """A company's profile from its postings: the template lines with their counts, and the
     about, benefits and legal text kept for tailoring. Written to HOME/orgs/<org>.json."""
     from . import orgs as O
+    damaged = R.scan(cfg)[1]
+    for p in damaged:                 # it cannot say whose posting it holds, so it may be this company's
+        H.warn(f"damaged role file skipped: {p}; if it is from {org}, the profile lacks it")
     prof = O.profile(cfg, org)
     if not prof["postings"]:
         print(f"NOT EVALUABLE org: no posting from {org!r} has been taken in")
@@ -1168,7 +1106,7 @@ def org_report(cfg, org: str) -> int:
         H.warn(f"NOT EVALUABLE: {prof['postings']} posting(s) from {org} is too few for a template "
                f"(the profile above holds this company's own text only)")
         return NOT_EVALUABLE
-    return OK
+    return NOT_EVALUABLE if damaged else OK
 
 
 def headings_report(cfg, show_all=False) -> int:
@@ -1206,24 +1144,37 @@ def headings_report(cfg, show_all=False) -> int:
     return NOT_EVALUABLE if damaged else OK
 
 
-def digest(cfg, dry_run: bool = False) -> int:
+def digest_data(rows, report, today, written, code) -> dict:
+    """The digest as data: every posting in your families with its bucket, the boards read, and
+    the file written (null with --dry-run)."""
+    rows = [{**r, "tracked": r.get("tracked"), "related": r.get("related")} for r in rows]
+    report = {**report, "streaks": [{"board": b, "since": d, "days": n} for b, d, n in report.get("streaks", [])]}
+    return {"date": today.isoformat(), "rows": rows, "report": report, "written": written, "code": code}
+
+
+def digest(cfg, dry_run: bool = False, as_json: bool = False) -> int:
     """Run the digest (career/digest.py) and print it. Exit 2 when a board was not reached."""
     from . import digest as D
-    rows, report, code = D.run(cfg, cfg.digest, write=not dry_run, progress=True)
-    print(D.render(rows, report, H.today(), cfg.digest), end="")
-    if not dry_run:
-        print(f"written: {cfg.home / 'digests' / (H.today().isoformat() + '.md')}")
-    if report["errors"]:
-        H.warn(f"NOT EVALUABLE for {len(report['errors'])} board search(es): the digest is incomplete")
+    today = H.today()                     # one day for the run, the file and the view, across midnight
+    rows, report, code = D.run(cfg, cfg.digest, today=today, write=not dry_run, progress=True)
+    written = None if dry_run else str(cfg.home / "digests" / (today.isoformat() + ".md"))
+    if as_json:
+        H.print_json(digest_data(rows, report, today, written, code))
+    else:
+        print(D.render(rows, report, today, cfg.digest), end="")
+        if written:
+            print(f"written: {written}")
+    if report["errors"] or report["partial"]:
+        H.warn(f"NOT EVALUABLE for {len(report['errors']) + len(report['partial'])} board search(es) "
+               "not reached or read in part: the digest is incomplete")
     return code
 
 
-def wants_report(cfg) -> int:
-    """Every stored role against [wants]: each filter's pass/fail/unknown with its denominator,
-    and the roles it would set aside, with the reason. Reports only; changes nothing."""
+def wants_data(cfg) -> dict:
+    """Every stored role against [wants]: each filter's pass/fail/unknown over the roles read, and
+    the roles it would set aside, with the reason: as data. Reports only; changes nothing."""
     if not cfg.wants:
-        print("NOT EVALUABLE wants: no [wants] in config.toml (e.g. workplace = [\"remote\"], pay_min = 120000)")
-        return NOT_EVALUABLE
+        return {"configured": False, "roles": None, "filters": [], "set_aside": [], "damaged": [], "code": NOT_EVALUABLE}
     roles, damaged = R.scan(cfg)
     tally, rows = {}, []
     for slug, meta in roles:
@@ -1234,14 +1185,34 @@ def wants_report(cfg) -> int:
             tally.setdefault(r["filter"], {"pass": 0, "fail": 0, "unknown": 0})[r["verdict"]] += 1
         verdict, why = W.decide(cfg, res)
         if verdict != "keep":
-            rows.append((slug, verdict, why))
-    for f, t in tally.items():
-        print(f"{f}: {t['pass']} pass · {t['fail']} fail · {t['unknown']} unknown of {len(roles)} role(s)")
-    for slug, verdict, why in rows:
-        print(f"  {verdict.upper():8} {slug}: {why}")
-    for p in damaged:
+            rows.append({"slug": slug, "verdict": verdict, "why": why})
+    return {"configured": True, "roles": len(roles), "filters": [{"filter": f, **t} for f, t in tally.items()],
+            "set_aside": rows, "damaged": [str(p) for p in damaged],
+            "code": NOT_EVALUABLE if damaged or not roles else OK}
+
+
+def wants_lines(d) -> list:
+    if not d["configured"]:
+        return ["NOT EVALUABLE wants: no [wants] in config.toml (e.g. workplace = [\"remote\"], pay_min = 120000)"]
+    if not d["roles"]:
+        return [f"NOT EVALUABLE wants: 0 role(s) to check; `{H.PROG} jobs intake` or `jobs discover --intake` "
+                "takes one in"]
+    out = [f"{f['filter']}: {f['pass']} pass · {f['fail']} fail · {f['unknown']} unknown of {d['roles']} role(s)"
+           for f in d["filters"]]
+    return out + [f"  {r['verdict'].upper():8} {r['slug']}: {r['why']}" for r in d["set_aside"]]
+
+
+def wants_report(cfg, as_json=False) -> int:
+    d = wants_data(cfg)
+    if as_json:
+        H.print_json(d)
+    else:
+        lines = wants_lines(d)
+        if lines:
+            print("\n".join(lines))
+    for p in d["damaged"]:
         H.warn(f"damaged role file skipped: {p}")
-    return NOT_EVALUABLE if damaged else OK
+    return d["code"]
 
 
 def upskill(cfg) -> int:
@@ -1254,6 +1225,10 @@ def upskill(cfg) -> int:
         print(f"NOT EVALUABLE upskill: 0 bucket(s) from 0 role(s): {why}; {cfg.upskill.name} was not written")
         for p in data["roles_damaged"]:
             H.warn(f"damaged role file skipped: {p}")
+        return NOT_EVALUABLE
+    if not F.read(cfg).strip():       # every wanted skill would count as one you lack
+        print(f"NOT EVALUABLE upskill: {cfg.facts.name} is missing or empty, so held-or-not cannot be judged (write it "
+              f"with a ## Held section); {cfg.upskill.name} was not written")
         return NOT_EVALUABLE
     H.write_json(cfg.upskill, data)
     lines = [f"# Upskill plan ({data['generated']})", "",
@@ -1294,7 +1269,7 @@ def upskill(cfg) -> int:
     return NOT_EVALUABLE if data["roles_damaged"] else OK
 
 
-def _suspicion(sp, term) -> str:
+def suspicion(sp, term) -> str:
     return (f"contains {F.describe(sp)}; without it the word reads like the skill {term!r}, so it cannot be "
             "checked: type it in plain ASCII letters")
 
@@ -1322,7 +1297,7 @@ def claim_report(cfg, text, facts, lex, acronyms=False) -> tuple:
                            + " found in the resume: nothing to check")
     bad, shown = [], set()
     for sp, t in look:
-        bad.append((sp.shown, "suspicious-characters", _suspicion(sp, t)))
+        bad.append((sp.shown, "suspicious-characters", suspicion(sp, t)))
     for t in terms:
         k = t.lower()
         if ats.on_do_not_claim(k, cfg, lex):
@@ -1352,35 +1327,75 @@ def claim_report(cfg, text, facts, lex, acronyms=False) -> tuple:
     return bad, terms, look, shown
 
 
-def check_claims(cfg, resume, acronyms=False) -> int:
+def _claims_resume(cfg, resume) -> tuple:
+    """(the file check-claims reads, the role that named it or None): a path the user typed, or else
+    a role slug, read as the resume that role names (its `resume` field, else the one `jobs check`
+    last measured), like `jobs build`."""
+    p = user_path(cfg, resume)
+    if p.exists() and not p.is_file():
+        raise NotEvaluable(f"resume {resume} is not a regular file (a directory or device); pass the resume file")
+    if p.is_file():
+        return p, None
+    try:
+        meta = R.read_meta(R.role_dir(cfg, resume) / "meta.json")
+    except UsageError:                # not a safe name, so it cannot be a slug
+        meta = None
+    if meta is None:
+        raise NotEvaluable(f"{resume} not found: neither a resume file nor a role slug; pass a path "
+                           "(e.g. resumes/resume.tex) or the slug `jobs board` lists")
+    rel = meta.get("resume") or meta.get("coverage_resume")
+    if not rel:
+        raise NotEvaluable(f"role {resume} names no resume (set its `resume` field, or pass the resume path)")
+    rp = user_path(cfg, rel)
+    if not rp.is_file():
+        raise NotEvaluable(f"role {resume} names resume {rel}, which is not a file")
+    return rp, {"role": resume, "resume": rel}
+
+
+def check_claims_data(cfg, resume, acronyms=False) -> dict:
     """Every term the resume states must itself be held: listed under `## Held` in
     facts.md, in a line that carries no qualifier word. Holding an
     equivalent is not holding the term. Lexicon terms only unless --acronyms
-    (names, employers and places are acronyms too). Exit 1 on any violation,
+    (names, employers and places are acronyms too). Code 1 on any violation,
     2 if it cannot judge."""
     facts = F.read(cfg)
     if not facts.strip():
         raise NotEvaluable(f"facts sheet {cfg.facts} is missing or empty: nothing can be verified")
-    p = user_path(cfg, resume)
-    if p.exists() and not p.is_file():
-        raise NotEvaluable(f"resume {resume} is not a regular file (a directory or device); pass the resume file")
-    if not p.is_file():
-        raise NotEvaluable(f"resume {resume} not found")
+    p, named = _claims_resume(cfg, resume)
     text = ats.resume_text(p)
     lex = ats.load_lexicon(cfg)
     bad, terms, look, shown = claim_report(cfg, text, facts, lex, acronyms)
     # a Held line that blocks the gate on its own, apart from any resume term
     sheet = [b for b in F.contradiction_blocks(facts) if b.line not in shown]
-    for t, kind, ev in bad:
-        print(f"VIOLATION {kind:12} {t}: {ev}")
-    for b in sheet:
-        print(f"SHEET CONTRADICTION facts.md line {b.line}: {b.text[:90]} (under ## Held but {b.why}; not held)")
-    for what, no in F.analyse(facts).unclosed:
-        print(f"NOTE facts.md: the {what} opened on line {no} never closes, so everything after it is "
-              "hidden and counts as not held")
-    print(f"checked {len(terms) + len(look)} resume term(s): {len(bad)} violation(s); "
-          f"{len(sheet)} sheet contradiction(s) elsewhere in facts.md")
-    print("scope: " + (f"lexicon terms ({', '.join(cfg.packs) or 'no packs'}) plus acronyms and names"
-                       if acronyms else f"lexicon terms only ({', '.join(cfg.packs) or 'no packs'}); "
-                       "a skill outside the packs is not checked; --acronyms adds acronyms and names"))
-    return FINDINGS if (bad or sheet) else OK
+    return {"resume": str(resume), "named_by_role": named,
+            "violations": [{"term": t, "kind": kind, "evidence": ev} for t, kind, ev in bad],
+            "sheet": [{"line": b.line, "text": b.text, "why": b.why} for b in sheet],
+            "unclosed": [{"what": what, "line": no} for what, no in F.analyse(facts).unclosed],
+            "checked": len(terms) + len(look), "packs": list(cfg.packs), "acronyms": bool(acronyms),
+            "code": FINDINGS if (bad or sheet) else OK}
+
+
+def check_claims_lines(d) -> list:
+    nb = d["named_by_role"]
+    out = [f"resume: {nb['resume']} (named by role {nb['role']})"] if nb else []
+    out += [f"VIOLATION {v['kind']:12} {v['term']}: {v['evidence']}" for v in d["violations"]]
+    out += [f"SHEET CONTRADICTION facts.md line {b['line']}: {b['text'][:90]} (under ## Held but {b['why']}; not held)"
+            for b in d["sheet"]]
+    out += [f"NOTE facts.md: the {u['what']} opened on line {u['line']} never closes, so everything after it is "
+            "hidden and counts as not held" for u in d["unclosed"]]
+    out.append(f"checked {d['checked']} resume term(s): {len(d['violations'])} violation(s); "
+               f"{len(d['sheet'])} sheet contradiction(s) elsewhere in facts.md")
+    packs = ", ".join(d["packs"]) or "no packs"
+    out.append("scope: " + (f"lexicon terms ({packs}) plus acronyms and names" if d["acronyms"] else
+                            f"lexicon terms only ({packs}); a skill outside the packs is not checked; "
+                            "--acronyms adds acronyms and names"))
+    return out
+
+
+def check_claims(cfg, resume, acronyms=False, as_json=False) -> int:
+    d = check_claims_data(cfg, resume, acronyms)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(check_claims_lines(d)))
+    return d["code"]

@@ -63,7 +63,8 @@ def test_a_score_older_than_the_pin_is_not_evaluable_never_clean(cfg, home):
     slug, _ = J.intake(cfg, "Acme", "Analyst", jd="text\n")
     J.score(cfg, slug, 4.5)
     m = meta(home, slug)
-    m.pop("scored_jd_sha"); m.pop("scored_on")
+    m.pop("scored_jd_sha")
+    m.pop("scored_on")
     put_meta(home, slug, m)
     reasons, unpinned = J.score_drift(cfg, slug, meta(home, slug))
     assert reasons == [] and unpinned and "cannot be told" in unpinned

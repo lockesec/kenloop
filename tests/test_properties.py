@@ -91,11 +91,14 @@ def log_text(h):
 
 
 def badge(h, c, d=0):
-    rc, out = ken(h, "mastery", "t", d=d)
-    assert rc == 0, out
-    lines = [x for x in out.splitlines() if f"d:{c}" in x]
-    assert len(lines) == 1, out
-    return lines[0].split()[0]
+    os.environ["KENLOOP_TODAY"] = day(d)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = cli.main(["--home", str(h), "mastery", "t", "--json"])
+    assert rc == 0, buf.getvalue()
+    rows = [x for x in json.loads(buf.getvalue())["concepts"] if x["concept"] == f"d:{c}"]
+    assert len(rows) == 1, rows
+    return rows[0]["badge"]
 
 
 def next_date(out):
@@ -150,17 +153,22 @@ def dialogue(h, result, r, *flags):
 @example({"chain": 2, "predict": 2, "limits": 1, "connect": 1}, "ok", 0).via("doc: mean exactly 1.5, ok")
 @example({"chain": 2, "predict": 2, "limits": 2, "connect": 0}, "ok", 0).via("doc: no move at 0 for ok, mean is 1.5")
 @example({"chain": 2, "predict": 2, "limits": 2, "connect": 0}, "partial", 0).via("doc: a 0 caps it at partial")
-@example({"chain": 2, "predict": 2, "limits": 2, "connect": 1, "pushback": 1, "question": 1}, "ok", 0).via("doc: 6 moves, mean exactly 1.5")
-@example({"chain": 2, "predict": 2, "limits": 1, "connect": 1, "pushback": 1, "question": 1}, "ok", 0).via("doc: 6 moves, mean 1.33, not ok")
+@example({"chain": 2, "predict": 2, "limits": 2, "connect": 1, "pushback": 1, "question": 1}, "ok", 0).via(
+    "doc: 6 moves, mean exactly 1.5")
+@example({"chain": 2, "predict": 2, "limits": 1, "connect": 1, "pushback": 1, "question": 1}, "ok", 0).via(
+    "doc: 6 moves, mean 1.33, not ok")
 @example({"chain": 2, "predict": 2, "limits": 1, "connect": 1, "pushback": 1}, "ok", 0).via("doc: 5 moves, mean 1.4 is below 1.5")
-@example({"chain": 2, "predict": 2, "limits": 1, "connect": 1, "pushback": 1}, "partial", 0).via("doc: 5 moves, mean 1.4 is partial")
+@example({"chain": 2, "predict": 2, "limits": 1, "connect": 1, "pushback": 1}, "partial", 0).via(
+    "doc: 5 moves, mean 1.4 is partial")
 @example({"chain": 2, "predict": 2, "limits": 2, "connect": 1, "pushback": 1}, "ok", 0).via("doc: 5 moves, mean 1.6 is ok")
 @example({"chain": 1, "predict": 1, "limits": 1, "connect": 0}, "partial", 0).via("doc: mean exactly 0.75, partial")
 @example({"chain": 1, "predict": 1, "limits": 1, "connect": 0}, "miss", 0).via("doc: mean exactly 0.75 is not a miss")
 @example({"chain": 1, "predict": 1, "limits": 0, "connect": 0}, "partial", 0).via("doc: mean 0.5 is below 0.75")
 @example({"chain": 1, "predict": 1, "limits": 0, "connect": 0}, "miss", 0).via("doc: mean 0.5 is a miss")
-@example({"chain": 1, "predict": 1, "limits": 1, "connect": 1, "pushback": 1, "question": 0}, "partial", 0).via("doc: 6 moves, mean 0.83")
-@example({"chain": 1, "predict": 1, "limits": 1, "connect": 1, "pushback": 0, "question": 0}, "miss", 0).via("doc: 6 moves, mean 0.67")
+@example({"chain": 1, "predict": 1, "limits": 1, "connect": 1, "pushback": 1, "question": 0}, "partial", 0).via(
+    "doc: 6 moves, mean 0.83")
+@example({"chain": 1, "predict": 1, "limits": 1, "connect": 1, "pushback": 0, "question": 0}, "miss", 0).via(
+    "doc: 6 moves, mean 0.67")
 @example({"chain": 0, "predict": 0, "limits": 0}, "miss", 0).via("doc: all zeros is a miss")
 def test_a_dialogue_result_must_be_the_one_the_rubric_gives(rubric, result, hint):
     h = shared("rubric")
@@ -648,7 +656,7 @@ def test_a_damaged_marks_file_steers_nothing_and_is_named_until_it_is_fixed():
     assert rc == 0, out
     assert concepts_named_by_next(out) != {"d:charlie"}, out
     rc, out = ken(h, "session", "t")
-    assert rc == 0 and "marks.jsonl" in out and "ignored" in out, out
+    assert rc == 2 and "marks.jsonl" in out and "ignored" in out, out      # shown, and the exit says it
     p.write_bytes(good)
     assert next_concepts(h) == {"d:charlie"}
 
@@ -925,7 +933,8 @@ def test_more_documented_disguises_are_reported(gate, word):
     assert rc == 1, out
 
 
-@pytest.mark.parametrize("text", ["Docker in S\u00e3o Paulo", "Docker and caf\u00e9 in Z\u00fcrich", "Docker at \u041c\u043e\u0441\u043a\u0432\u0430"])
+@pytest.mark.parametrize("text", ["Docker in S\u00e3o Paulo", "Docker and caf\u00e9 in Z\u00fcrich",
+                                  "Docker at \u041c\u043e\u0441\u043a\u0432\u0430"])
 def test_ordinary_words_from_other_languages_are_clean(gate, text):
     rc, out = claims(gate, held("- Docker"), f"{text}\n")
     assert rc == 0, out

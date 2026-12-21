@@ -45,6 +45,12 @@ def read(cfg) -> tuple:
     return LG.read(path(cfg), _check)
 
 
+def doctor(cfg) -> list:
+    """One question number on two questions: their rungs could be either's. (A damaged line is already
+    `ken doctor`'s own finding, and `validate`'s.)"""
+    return [("FINDING", f"asks.jsonl: {c}") for c in LG.id_clashes([e for e in read(cfg)[0] if e["event"] == "ask"])]
+
+
 def _append(cfg, row) -> None:
     LG.append(path(cfg), row, _check)
 
@@ -61,11 +67,16 @@ def _verdict(problems) -> int:
     return OK
 
 
+UNREAD = "unread"
+
+
 def _badge(cfg, topic, cid) -> str:
     try:
         topic, cid = L.locate(cfg, topic, cid)
         c = L.load_state(cfg, topic)["concepts"].get(cid)
-    except (NotEvaluable, UsageError):
+    except NotEvaluable:
+        return UNREAD                 # where it went, or how it stands, cannot be read: that is not "gone"
+    except UsageError:
         return "gone"
     return L.badge(c) if c else "gone"
 
@@ -77,6 +88,7 @@ def ask(cfg, question=None) -> int:
         if not asks:
             print(f'no questions asked yet; `{H.PROG} ask "why is ..."` starts one')
             return _verdict(problems)
+        unread = 0
         for q in asks:
             rs = [e for e in events if e["event"] == "rung" and e["ask"] == q["id"]]
             print(f"\n  {q['id']}  {q['date']}  {q['question']}")
@@ -84,10 +96,13 @@ def ask(cfg, question=None) -> int:
                 print("      no rungs yet")
                 continue
             badges = [_badge(cfg, r["topic"], r["concept"]) for r in rs]
+            unread += badges.count(UNREAD)
             for r, b in zip(rs, badges):
                 print(f"      {b:<8} {r['topic']}/{r['concept']}")
             print(f"      climbed {sum(b in CLIMBED for b in badges)}/{len(rs)} (good or better)")
-        return _verdict(problems)
+        if unread:
+            print(f"NOT EVALUABLE {unread} rung(s) marked {UNREAD}: a topic's record could not be read (`{H.PROG} doctor`)")
+        return max(_verdict(problems), NOT_EVALUABLE if unread else OK)
     if problems:      # numbering the next question needs the whole record
         return _verdict(problems)
     qid = f"q{len(asks) + 1}"
@@ -137,7 +152,7 @@ def rung(cfg, qid, topic, line=None, existing=None) -> int:
         if not line or line.count("::") < 2:
             raise UsageError('a rung is one syllabus line: "DOMAIN :: CONCEPT :: DESCRIPTION" (or --existing ID)')
         syl = L.tdir(cfg, topic) / "syllabus.md"
-        text = H.read_text(syl, "syllabus") if syl.exists() else ""
+        text = L.read_syllabus(cfg, topic)
         if not re.search(r"(?m)^## Concepts\s*$", text):
             raise UsageError(f"{topic}/syllabus.md has no '## Concepts' section")
         new_text = L.insert_concepts(text, ["- " + line.strip().lstrip("- ")])

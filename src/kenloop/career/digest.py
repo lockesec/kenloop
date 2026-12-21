@@ -180,7 +180,7 @@ def _squash(s) -> str:
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
 
-def _same_org(meta: dict, row: dict) -> bool:
+def same_org(meta: dict, row: dict) -> bool:
     """A job id is only unique inside one company, so an id match also needs the company to agree."""
     org = (row.get("org") or "").lower()
     if meta.get("org"):
@@ -189,7 +189,7 @@ def _same_org(meta: dict, row: dict) -> bool:
     return bool(a) and ((bool(b) and (a in b or b in a)) or org in (meta.get("source_url") or "").lower())
 
 
-def _id_match(job_id: str, ext_id: str) -> bool:
+def id_match(job_id: str, ext_id: str) -> bool:
     """The record's job_id is the posting's id, or (Workday) the requisition its /job/ path ends with.
     Two Workday paths match on that requisition: a retitled posting changes its path, not its req."""
     if not (job_id and ext_id):
@@ -223,7 +223,7 @@ def tracked_role(row: dict, roles: list):
     url = _norm_url(row.get("url"))
     hits = [(slug, m) for slug, m in roles
             if (url and _norm_url(m.get("source_url")) == url)
-            or (_id_match(m.get("job_id") or "", row.get("ext_id") or "") and _same_org(m, row))]
+            or (id_match(m.get("job_id") or "", row.get("ext_id") or "") and same_org(m, row))]
     return min(hits, key=lambda sm: _STATUS_RANK.get(sm[1].get("status"), 99)) if hits else None
 
 
@@ -238,7 +238,7 @@ def related_role(row: dict, roles: list):
     before. It is noted on the row, never moved out of the tables: it is a different posting."""
     key = _title_key(row.get("title"))
     hits = [(slug, m) for slug, m in roles
-            if key and _title_key(m.get("role")) == key and _same_org(m, row)]
+            if key and _title_key(m.get("role")) == key and same_org(m, row)]
     return min(hits, key=lambda sm: _STATUS_RANK.get(sm[1].get("status"), 99)) if hits else None
 
 
@@ -337,6 +337,14 @@ def _age(posted, today) -> str:
 def render(rows: list, report: dict, today, settings: dict) -> str:
     fresh = settings["fresh_days"]
     out = [f"# Job digest {today.isoformat()}", ""]
+    for k, d, n in report.get("streaks", []):
+        out.append(f"- STILL NOT REACHED: {k}, missed by every digest since {d} ({n} days in a row); "
+                   "its postings from those days never reached you")
+    if report.get("streaks_damaged"):
+        out.append("- STREAKS UNKNOWN: digests/unreached.json could not be read, so a board missed on earlier "
+                   "days reads as missed today only")
+    if report.get("streaks") or report.get("streaks_damaged"):
+        out.append("")
     reached = report["reached"]
     out.append(f"Boards: {reached} of {report['boards']} reached.")
     for e in report["errors"]:
@@ -459,6 +467,28 @@ def _fresh(r, today, fresh_days) -> bool:
     return bool(r["posted"]) and (today - _dt.date.fromisoformat(r["posted"])).days <= fresh_days
 
 
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _read_streaks(path) -> tuple:
+    """({"board:org": first day missed}, damaged?) from digests/unreached.json. A file that cannot be
+    read is reported, never read as "no streak"; the day's misses then start a new record."""
+    if not path.is_file():
+        return {}, False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, True
+    if not isinstance(data, dict):
+        return {}, True
+    for v in data.values():
+        try:
+            _dt.date.fromisoformat(v if isinstance(v, str) and _DAY.fullmatch(v) else "")
+        except ValueError:
+            return {}, True
+    return data, False
+
+
 def run(cfg, settings: dict, today=None, write: bool = True, progress: bool = False) -> tuple:
     """Read every target, bucket every posting. Returns (rows, report, exit code)."""
     if not settings.get("families"):
@@ -478,7 +508,7 @@ def run(cfg, settings: dict, today=None, write: bool = True, progress: bool = Fa
     roles, damaged = R.scan(cfg)
     report["roles_damaged"] = len(damaged)
     listed: set = set()
-    rows, keys = [], set()
+    rows, keys, missed = [], set(), []
     for t in cfg.targets:
         # Workday and iCIMS are searched server side, once per search word; the others list everything
         words = (settings["search"] or [""]) if t["board"] in ("workday", "icims") else [None]
@@ -520,7 +550,17 @@ def run(cfg, settings: dict, today=None, write: bool = True, progress: bool = Fa
                                           "applied": rel[1].get("applied") or "", "reason": ""}
                 rows.append(row)
         report["reached"] += reached
+        if not reached:
+            missed.append(f"{t['board']}:{t['org']}")
     report["followups"] = follow_ups(roles, today, listed)
+    streak_path = cfg.home / "digests" / "unreached.json"
+    since, report["streaks_damaged"] = _read_streaks(streak_path)
+    since = {k: since.get(k, today.isoformat()) for k in missed}      # reached again: the streak ends
+    report["streaks"] = sorted((k, d, (today - _dt.date.fromisoformat(d)).days + 1)
+                               for k, d in since.items() if d < today.isoformat())
+    if write and (since or streak_path.exists()):
+        streak_path.parent.mkdir(parents=True, exist_ok=True)
+        H.write_text(streak_path, json.dumps(since, indent=1, sort_keys=True) + "\n")
     if write:
         for r in rows:
             seen.setdefault(r["key"], today.isoformat())
@@ -528,5 +568,7 @@ def run(cfg, settings: dict, today=None, write: bool = True, progress: bool = Fa
         d.mkdir(parents=True, exist_ok=True)
         H.write_text(d / f"{today.isoformat()}.md", render(rows, report, today, settings))
         H.write_text(seen_path, json.dumps(seen, indent=1, sort_keys=True) + "\n")
-    code = OK if not report["errors"] else NOT_EVALUABLE
+    # a board not reached or read in part, or a record that could not be read: the digest is incomplete
+    incomplete = report["errors"] or report["partial"] or report["roles_damaged"] or report["streaks_damaged"]
+    code = NOT_EVALUABLE if incomplete else OK
     return rows, report, code

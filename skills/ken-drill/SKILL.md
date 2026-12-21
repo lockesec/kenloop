@@ -14,4 +14,6 @@ answer, one scored attempt per concept per day, true/false safety). The pieces:
   `ken record <topic> <concept> ok|partial|miss --qtype recall|applied|edge|comparison|debugging|pbq --confidence low|med|high [--hint-depth N]`.
 - Bank a good question you asked off the record: `ken bank <topic> <concept> --q "..." --a "..." --ref "..."`.
 - After a block: `ken misconceptions <topic>` and `ken calibration <topic>`.
-- `--mode diagnose` for a first sweep that finds where they are, not credit.
+- `--mode diagnose` labels a first sweep that finds where they are. It is credited like any other
+  answer (an unaided right one counts); to place without credit, use `ken-place`.
+- A guess or a looked-up answer: add `--guess` or `--lookup` (recorded, no unaided credit).

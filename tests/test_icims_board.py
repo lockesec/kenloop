@@ -93,3 +93,15 @@ def test_an_icims_target_needs_an_icims_host(home):
         CC.load(home)
     (home / "config.toml").write_text(f'[sources]\ntargets = [{{board = "icims", org = "acme", host = "{HOST}"}}]\n')
     assert CC.load(home).targets[0]["host"] == HOST
+
+
+# --- icims listing anchors and query parameters ------------------------------------------------------
+
+def test_icims_listing_reads_upper_case_anchors_and_keeps_other_query_parameters():
+    from kenloop.career import sources as S
+    page = ('<a href="https://careers-x.icims.com/jobs/1234/analyst/job?in_iframe=1&amp;mode=view" '
+            'class="iCIMS_Anchor"><h3>Analyst</h3></A> trailing <b>noise</b> </a>')
+    got = S.icims_listing(page, "careers-x.icims.com")[0]
+    assert got and got[0][1] == "https://careers-x.icims.com/jobs/1234/analyst/job?mode=view"
+    assert got[0][2] == "Analyst"
+

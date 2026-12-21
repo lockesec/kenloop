@@ -22,7 +22,6 @@ evaluated says so and why. Learning comes first; a closing deadline still outran
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 from datetime import date
@@ -32,9 +31,7 @@ from .career import demand as DM
 from .career import facts as F
 from .career import graduate as G
 from .career import jobs as J
-from .career import promote as PR
 from .career import roles as R
-from .career import seed as SD
 from .core import home as H
 from .core import ledger as LG
 from .core import branches as B
@@ -43,15 +40,14 @@ from .core import learn as L
 from .core import marks as MK
 from .core import onramp as O
 from .core import questions as Q
-from .core.errors import DRIFT, FINDINGS, NOT_EVALUABLE, OK, Drifted, NotEvaluable, UsageError
+from .core.errors import DRIFT, FINDINGS, NOT_EVALUABLE, OK, NotEvaluable, UsageError
 
 EXAM_SOON_DAYS = 14
 
 _ITEM = re.compile(r"^\s*([-*+]|\d+\.)\s")
 
 
-def _cl(*args) -> list:
-    return [H.PROG, *args]
+_cl = H.cl
 
 
 _KEYWORD_NOTE = ("; replace … with a word from the titles you want (`discover --intake` takes in every "
@@ -63,20 +59,6 @@ def _take_in(cfg) -> list:
     if cfg.targets:
         return _cl("jobs", "discover", "--all", "--intake", "--keyword", "…")
     return _cl("jobs", "intake", "--company", "…", "--role", "…")
-
-
-def _advance(cfg, slug, meta) -> list:
-    """What moves a strong role forward: check it first if its coverage is
-    missing or stale (tailor would refuse), else tailor, else mark applied."""
-    try:
-        cov = J.load_coverage(cfg, slug)
-    except NotEvaluable:
-        cov = None
-    if cov is None or J.coverage_stale(cfg, slug, cov):
-        return _cl("jobs", "check", slug)
-    if meta.get("status") == "tailoring":
-        return _cl("jobs", "status", slug, "applied")
-    return _cl("jobs", "tailor", slug)
 
 
 def _mastered_pct(cfg, t) -> float:
@@ -149,8 +131,11 @@ def _rule_integrity(c) -> None:
         except (NotEvaluable, UsageError) as e:
             bad.append((t, str(e), _cl("rebuild", t)))
             continue
+        new = L.unsynced(cfg, t)
         if probs:
             bad.append((t, f"{len(probs)} unreadable log row(s)", _cl("rebuild", t, "--check")))
+        elif new:
+            bad.append((t, f"{len(new)} syllabus line(s) not synced", _cl("sync", t)))
         elif d:
             bad.append((t, f"{len(d)} concept(s) drifted from the log", _cl("rebuild", t)))
         elif h:
@@ -171,26 +156,6 @@ def _rule_integrity(c) -> None:
         add("integrity", "not fired", "every topic matches its log and validates")
     c.tops = tops
     c.active = active
-
-
-def _rule_deadline(c) -> None:
-    cfg = c.cfg
-    today = c.today
-    roles = c.roles
-    add = c.add
-    # deadline
-    hot = []
-    for s, m in J.shortlist(cfg, roles):
-        dl = J._days_to(m.get("deadline"), today)
-        if dl is not None and 0 <= dl <= cfg.deadline_days:
-            hot.append((dl, -(m.get("fit_score") or 0), s, m))
-    if hot:
-        dl, _nf, s, m = sorted(hot)[0]
-        argv = _advance(cfg, s, m)
-        add("deadline", "fired", f"{len(hot)} strong role(s) closing within {cfg.deadline_days}d", argv,
-            f"{s}: deadline in {dl} day(s), fit {m.get('fit_score')}")
-    else:
-        add("deadline", "not fired", f"no role at fit >= {cfg.bar} closes within {cfg.deadline_days} day(s)")
 
 
 def _rule_reviews(c) -> None:
@@ -311,59 +276,6 @@ def _rule_question(c) -> None:
     c.ask_probs = ask_probs
 
 
-def _rule_graduation(c) -> None:
-    cfg = c.cfg
-    tops = c.tops
-    add = c.add
-    # graduation
-    grads, n_held, n_unwritable = [], 0, 0
-    try:
-        F.read(cfg)
-        facts_err = ""
-    except NotEvaluable as e:
-        facts_err = str(e)
-    for t in ([] if facts_err else tops):
-        try:
-            if not L.has_outlet(L.load_config(cfg, t), "career") and not PR.promoted(cfg, t):
-                continue                    # a career topic, or an interest topic's promoted concepts
-        except NotEvaluable:
-            continue                        # a damaged promotions ledger is reported by graduate
-        try:
-            g = G.graduation(cfg, t)
-        except (NotEvaluable, Drifted):
-            continue
-        n_held += len(g["held"])
-        n_unwritable += len(g["unwritable"])
-        if g["candidates"]:
-            grads.append((-len(g["candidates"]), t))
-    if facts_err:
-        add("graduation", "not evaluable", f"what you hold is unknown: {facts_err}")
-    elif grads:
-        n, t = sorted(grads)[0]
-        add("graduation", "fired", f"{sum(-g for g, _t in grads)} concept(s) ready", _cl("jobs", "graduate", t, "--emit"),
-            f"{-n} concept(s) in {t} passed every graduation gate; paste them under ## Held in facts.md, then re-run jobs check")
-    else:
-        add("graduation", "not fired", (f"{n_held} concept(s) passed every gate, all already in facts.md" if n_held
-                             else "no concept has passed every graduation gate")
-            + (f"; {n_unwritable} mastered concept(s) cannot be written as a facts line (rename them; "
-               "see `jobs graduate`)" if n_unwritable else ""))
-
-
-def _rule_role(c) -> None:
-    cfg = c.cfg
-    roles = c.roles
-    add = c.add
-    # role
-    sl = J.shortlist(cfg, roles)
-    if sl:
-        s, m = sl[0]
-        argv = _advance(cfg, s, m)
-        add("role", "fired", f"{len(sl)} role(s) at or above the bar", argv,
-            f"{s}: fit {m.get('fit_score')}, coverage {m.get('coverage_pct', '-')}%")
-    else:
-        add("role", "not fired", f"no live role in the work queue at fit >= {cfg.bar}")
-
-
 def _rule_fresh(c) -> None:
     cfg = c.cfg
     active = c.active
@@ -443,42 +355,6 @@ def _offers_note(offers: int, damaged: list) -> str:
     return f"; {offers} branch offer(s) waiting (`ken branch SLUG`)" if offers else ""
 
 
-def _rule_seed(c) -> None:
-    cfg = c.cfg
-    upskill = c.upskill
-    stale = c.stale
-    up_err = c.up_err
-    add = c.add
-    # seed
-    if upskill is None:
-        add("seed", "not evaluable", up_err)
-    else:
-        planned = SD.planned_buckets(cfg)
-        cands = [b for b in upskill["buckets"] if not SD.is_planned(b["name"], planned)
-                 and b["name"] != DM.ACRONYM_BUCKET and b["demand"] >= cfg.min_bucket_demand]
-        if cands:
-            b = cands[0]
-            add("seed", "fired", f"{len(cands)} unplanned bucket(s) at demand >= {cfg.min_bucket_demand}",
-                _cl("plan", R.slugify(b["name"]), "--from-gap", b["name"]),
-                f"demand {b['demand']}: " + ", ".join(i["term"] for i in b["items"][:4])
-                + (" (upskill.json is stale; re-run jobs upskill)" if stale else ""))
-        else:
-            add("seed", "not fired", f"no unplanned bucket reaches demand {cfg.min_bucket_demand}")
-
-
-def _rule_score(c) -> None:
-    cfg = c.cfg
-    roles = c.roles
-    add = c.add
-    # score
-    q = J.needs_scoring(cfg, roles)
-    if q:
-        add("score", "fired", f"{len(q)} role(s) unscored", _cl("jobs", "score", q[0][0], "--fit", "N"),
-            f"oldest found {q[0][1].get('found')}; fill scorecard.md first, then replace N", complete=False)
-    else:
-        add("score", "not fired", "every role is scored")
-
-
 def _rule_fallback(c) -> None:
     cfg = c.cfg
     lane = c.lane
@@ -540,9 +416,11 @@ def _rule_continue(c) -> None:
 #: The rules seam: (name, function) in the order `next` evaluates them; the first that fires wins.
 #: A module adds a rule by declaring `rules() -> [(name, fn, after)]` (kenloop/modules.py); its
 #: function takes the same context and reports through `c.add`, and it never writes state.
-RULES = tuple((n, globals()[f"_rule_{n}"]) for n in ("empty", "integrity", "deadline", "reviews", "recheck", "continue", "onramp",
-                                                     "question", "graduation", "role", "fresh", "study",
-                                                     "seed", "score", "fallback"))
+#: The job-search rules (JOB_RULES) come in through that seam from kenloop.career.commands.
+RULES = (("empty", _rule_empty), ("integrity", _rule_integrity), ("reviews", _rule_reviews),
+         ("recheck", _rule_recheck), ("continue", _rule_continue), ("onramp", _rule_onramp),
+         ("question", _rule_question), ("fresh", _rule_fresh), ("study", _rule_study),
+         ("fallback", _rule_fallback))
 
 
 def ordered_rules() -> list:
@@ -581,8 +459,8 @@ def next_action(cfg, show_all=False, as_json=False, lane=None, topic=None, focus
             H.warn(f"NOT EVALUABLE {e['detail']}")
             code = NOT_EVALUABLE
     if as_json:
-        print(json.dumps({"rule": pick["rule"], "argv": pick["argv"], "argv_complete": pick["argv_complete"],
-                          "reason": pick["reason"], "focus": focus_label or None, "evaluations": evals}, indent=1, ensure_ascii=False))
+        H.print_json({"rule": pick["rule"], "argv": pick["argv"], "argv_complete": pick["argv_complete"],
+                      "reason": pick["reason"], "focus": focus_label or None, "evaluations": evals, "code": code})
         return code
     if show_all:
         for e in evals:
@@ -628,12 +506,61 @@ def _q(a: str) -> str:
 ORPHAN = "no longer in syllabus.md"      # integrity.problems names a concept whose history lost its line
 
 
-def doctor(cfg, fix=False) -> int:
+_LEVEL_CODE = {"FINDING": FINDINGS, "NOT EVALUABLE": NOT_EVALUABLE, "DRIFT": DRIFT, "hint": OK, "fixed": OK}
+_VERDICT = {OK: "CLEAN", FINDINGS: "FINDINGS", NOT_EVALUABLE: "NOT EVALUABLE", DRIFT: "DRIFT"}
+
+
+def doctor(cfg, fix=False, as_json=False, study=False) -> int:
     """Worst wins: 3 drift > 2 not evaluable > 1 findings > 0 clean. `fix` adds the .gitattributes
     lines a declared ledger is missing (the one repair doctor makes; it never removes a line)."""
+    d = doctor_data(cfg, fix, study)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(doctor_lines(d)))
+    return d["code"]
+
+
+def doctor_lines(d) -> list:
+    """The text view of ``doctor_data``: each item as `LEVEL text`, then what was checked and the verdict."""
+    out = [f"{i['level']}{':' if i['level'] in ('hint', 'fixed') else ''} {i['text']}" for i in d["items"]]
+    if d["checked"] is not None:
+        c = d["checked"]
+        out.append(f"checked {c['roles']} role(s) with a posting, {c['topics']} topic(s)" if c["roles"] is not None
+                   else f"checked {c['topics']} topic(s)"
+                   + ("; the job search was not checked (--study)" if c.get("study_only") else ""))
+        out.append(d["verdict"])
+    return out
+
+
+#: Every kind of doctor item, and every subject field one carries: the contract `doctor --json`
+#: documents (a test holds docs/commands.md to these), and `add` refuses anything outside it.
+DOCTOR_KINDS = frozenset({
+    "home-read-only", "gitattributes-missing", "gitattributes-fixed", "trail-topic-gone", "trail",
+    "career-config", "role-damaged", "posting", "coverage", "coverage-never-checked", "coverage-mismatch",
+    "coverage-stale", "posting-lost", "facts", "facts-wrap", "resume-missing", "resume-unreadable", "resume-claim",
+    "facts-qualified", "facts-struck", "facts-hidden-qualifier", "facts-hidden-item", "facts-unclosed",
+    "topic", "log-damaged", "unsynced", "history-unread", "drift", "log-shorter", "questions", "upskill",
+    "newer-value", "newer-format", "format-unreadable", "empty-home"})
+DOCTOR_FIELDS = frozenset({"topic", "role", "resume", "line", "path", "term", "claim", "roles", "lines",
+                           "concepts", "rows", "problems", "format"})
+
+
+def doctor_data(cfg, fix=False, study=False) -> dict:
+    """What `ken doctor` found, as data: ``items`` in check order, each with ``level`` (FINDING, NOT
+    EVALUABLE, DRIFT, hint, fixed), a stable ``kind`` and the ``text`` the text view prints, plus the
+    subject fields the kind names; ``checked`` counts; ``verdict`` and its exit ``code``."""
+    items: list = []
+
+    def add(level, kind, text, **subject):
+        if not (kind in DOCTOR_KINDS or kind.startswith("module:")) or not set(subject) <= DOCTOR_FIELDS:
+            raise ValueError(f"doctor item {kind!r} {sorted(subject)} is outside DOCTOR_KINDS/DOCTOR_FIELDS")
+        items.append({"level": level, "kind": kind, "text": text, **subject})
+
     code = OK
     if cfg.home.is_dir() and not os.access(cfg.home, os.W_OK | os.X_OK):
-        print(f"NOT EVALUABLE {cfg.home} is read-only: nothing can be recorded, so no study command would work")
+        add("NOT EVALUABLE", "home-read-only",
+            f"{cfg.home} is read-only: nothing can be recorded, so no study command would work")
         code = NOT_EVALUABLE
     ga = cfg.home / ".gitattributes"
     if ga.exists():                  # a home kept in git: every declared ledger must merge line by line
@@ -642,77 +569,89 @@ def doctor(cfg, fix=False) -> int:
         missing = [ln for ln in LG.gitattributes().splitlines() if ln not in have]
         if missing and fix:
             H.write_text(ga, text.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
-            print(f"fixed: added {len(missing)} ledger line(s) to .gitattributes: {', '.join(missing)}")
+            add("fixed", "gitattributes-fixed", f"added {len(missing)} ledger line(s) to .gitattributes: {', '.join(missing)}",
+                lines=missing)
             missing = []
         if missing:
-            print(f"FINDING .gitattributes lacks {len(missing)} ledger line(s): {', '.join(missing)}; two "
-                  f"machines appending to those ledgers would conflict instead of merging. `{H.PROG} doctor --fix` adds them")
+            add("FINDING", "gitattributes-missing",
+                f".gitattributes lacks {len(missing)} ledger line(s): {', '.join(missing)}; two "
+                f"machines appending to those ledgers would conflict instead of merging. `{H.PROG} doctor --fix` adds them",
+                lines=missing)
             code = max(code, FINDINGS)
     try:
         for s in MK.stack(cfg):
             if s["topic"] not in L.topics(cfg):
-                print(f"FINDING the trail goes through {s['topic']}, a topic that no longer exists; "
-                      f"`{H.PROG} trail --back` steps past it")
+                add("FINDING", "trail-topic-gone", f"the trail goes through {s['topic']}, a topic that no longer exists; "
+                    f"`{H.PROG} trail --back` steps past it", topic=s["topic"])
                 code = max(code, FINDINGS)
     except NotEvaluable as e:
-        print(f"NOT EVALUABLE {e}")
+        add("NOT EVALUABLE", "trail", str(e))
         code = max(code, NOT_EVALUABLE)
     n_roles, stale = 0, []
     roles, damaged = R.scan(cfg)
-    if getattr(cfg, "career_error", ""):       # the job search's settings were not read: none of it is judged
-        print(f"NOT EVALUABLE {cfg.career_error}; the job-search checks are skipped until it is fixed")
+    if study:                                  # `--study`: the job search is not looked at, and the verdict says so
+        roles, damaged = [], []
+    elif getattr(cfg, "career_error", ""):     # the job search's settings were not read: none of it is judged
+        add("NOT EVALUABLE", "career-config", f"{cfg.career_error}; the job-search checks are skipped until it is fixed")
         code = max(code, NOT_EVALUABLE)
         roles, damaged = [], []
     for p in damaged:
-        print(f"NOT EVALUABLE damaged role file: {p}")
+        add("NOT EVALUABLE", "role-damaged", f"damaged role file: {p}", path=str(p))
         code = max(code, NOT_EVALUABLE)
     for s, m in roles:
         d = cfg.roles / s
         jd = d / "jd.txt"
         try:
             if not jd.exists() or not H.read_text(jd, "posting").strip():
+                if (d / "coverage.json").exists():        # it had one when it was checked
+                    add("FINDING", "posting-lost", f"{s}: checked once (coverage.json), but its jd.txt is "
+                        f"{'empty' if jd.exists() else 'missing'}: the posting is lost, and the views count the role "
+                        "without it", role=s)
+                    code = max(code, FINDINGS)
                 continue
         except NotEvaluable as e:
-            print(f"NOT EVALUABLE {e}")
+            add("NOT EVALUABLE", "posting", str(e), role=s)
             code = max(code, NOT_EVALUABLE)
             continue
         n_roles += 1
         try:
             cov = J.load_coverage(cfg, s)
         except NotEvaluable as e:
-            print(f"NOT EVALUABLE {e}")
+            add("NOT EVALUABLE", "coverage", str(e), role=s)
             code = max(code, NOT_EVALUABLE)
             continue
         if cov is None:
-            print(f"FINDING {s}: posting never checked (`{H.PROG} jobs check {s}`)")
+            add("FINDING", "coverage-never-checked", f"{s}: posting never checked (`{H.PROG} jobs check {s}`)", role=s)
             code = max(code, FINDINGS)
         elif m.get("coverage_pct") != int(f"{cov['pct']:.0f}"):
-            print(f"FINDING {s}: meta coverage {m.get('coverage_pct')} != coverage.json {cov['pct']}")
+            add("FINDING", "coverage-mismatch",
+                f"{s}: meta coverage {m.get('coverage_pct')} != coverage.json {cov['pct']}", role=s)
             code = max(code, FINDINGS)
         elif J.coverage_stale(cfg, s, cov):
             stale.append(s)                  # one finding for all of them, after the loop (it was 202 lines)
             code = max(code, FINDINGS)
     if stale:
         shown = ", ".join(stale[:5]) + (f" and {len(stale) - 5} more" if len(stale) > 5 else "")
-        print(f"FINDING coverage is stale for {len(stale)} role(s) (posting, resume, facts or lexicon changed): "
-              f"{shown}; re-run `{H.PROG} jobs check <role>` for the ones you are pursuing")
+        add("FINDING", "coverage-stale",
+            f"coverage is stale for {len(stale)} role(s) (posting, resume, facts or lexicon changed): "
+            f"{shown}; re-run `{H.PROG} jobs check <role>` for the ones you are pursuing", roles=stale)
     facts, facts_err = "", ""
     try:
-        facts = F.read(cfg)
+        facts = "" if study else F.read(cfg)
     except NotEvaluable as e:
         facts_err = str(e)
     else:
-        if not facts.strip():
+        if not facts.strip() and not study:
             facts_err = (f"facts sheet {cfg.facts} is missing or empty: held-or-not cannot be judged, so no "
                          "resume claim can be checked (write facts.md with a ## Held section)")
     if facts_err:
-        print(f"NOT EVALUABLE {facts_err}")
+        add("NOT EVALUABLE", "facts", facts_err)
         code = max(code, NOT_EVALUABLE)
     else:
         # a hint, not a finding: a wrap is often just a long sentence; it changes no exit code
         for no, before, after in F.held_wraps(facts):
-            print(f"hint: facts.md line {no}: an item under ## Held wraps between {before!r} and {after!r}; a "
-                  f"term is matched on one line only, so a term split there is not held (join the line)")
+            add("hint", "facts-wrap", f"facts.md line {no}: an item under ## Held wraps between {before!r} and {after!r}; a "
+                f"term is matched on one line only, so a term split there is not held (join the line)", line=no)
     scanned = set()
     for s, m in roles:
         if not (cfg.roles / s / "jd.txt").exists():
@@ -723,9 +662,9 @@ def doctor(cfg, fix=False) -> int:
         except NotEvaluable as e:
             rp, why = None, str(e)
         if rp is None:
-            print(f"NOT EVALUABLE role {s}: " + (why + ", so its claims cannot be checked" if why else
-                  "no resume found (the role's own resume, [profile] resume, "
-                  "resumes/resume.md, .txt or .tex), so its claims cannot be checked"))
+            add("NOT EVALUABLE", "resume-missing", f"role {s}: " + (why + ", so its claims cannot be checked" if why else
+                "no resume found (the role's own resume, [profile] resume, "
+                "resumes/resume.md, .txt or .tex), so its claims cannot be checked"), role=s)
             code = max(code, NOT_EVALUABLE)
             continue
         if rp in scanned:
@@ -733,24 +672,26 @@ def doctor(cfg, fix=False) -> int:
         scanned.add(rp)
         try:
             if facts_err:                # without facts only the disguised-word half can be judged
-                found = [(sp.shown, "suspicious-characters", J._suspicion(sp, t)) for sp, t in J.resume_findings(cfg, rp)]
+                found = [(sp.shown, "suspicious-characters", J.suspicion(sp, t)) for sp, t in J.resume_findings(cfg, rp)]
             else:                        # exactly what `jobs check-claims RESUME` would exit 1 on
                 found = J.claim_report(cfg, ats.resume_text(rp), facts, ats.load_lexicon(cfg))[0]
         except (OSError, NotEvaluable) as e:
-            print(f"NOT EVALUABLE resume {rp.name}: cannot be checked: {e}")
+            add("NOT EVALUABLE", "resume-unreadable", f"resume {rp.name}: cannot be checked: {e}", resume=rp.name)
             code = max(code, NOT_EVALUABLE)
             continue
         for term, kind, ev in found:
-            print(f"FINDING resume {rp.name}: {kind} {term}: {ev}")
+            add("FINDING", "resume-claim", f"resume {rp.name}: {kind} {term}: {ev}", resume=rp.name, claim=kind, term=term)
             code = max(code, FINDINGS)
     if not facts_err:
         sheet = F.analyse(facts)
         for b in F.contradiction_blocks(facts):
-            print(f"FINDING facts.md line {b.line}: under ## Held but qualified (not held): {b.text[:80]}; {b.why}")
+            add("FINDING", "facts-qualified",
+                f"facts.md line {b.line}: under ## Held but qualified (not held): {b.text[:80]}; {b.why}",
+                line=b.line)
             code = max(code, FINDINGS)
         for no, t in sheet.struck:
-            print(f"FINDING facts.md line {no}: struck through under ## Held (ignored, so not held): {t[:80]}; "
-                  "delete the line if you meant it")
+            add("FINDING", "facts-struck", f"facts.md line {no}: struck through under ## Held (ignored, so not held): {t[:80]}; "
+                "delete the line if you meant it", line=no)
             code = max(code, FINDINGS)
         seen_c = set()
         for hd in sheet.hidden:
@@ -760,20 +701,21 @@ def doctor(cfg, fix=False) -> int:
             body = re.sub(r"^<!--\s*", "", hd.text)
             if hd.kind == "comment" and F.hidden_qualifier(body):
                 seen_c.add(key)
-                print(f"FINDING facts.md line {hd.line}: a comment under ## Held hides a qualifier "
-                      f"({F.hidden_qualifier(body)!r}), so the line counts as held: {hd.text[:60]}; "
-                      "put it in the visible text if it is true")
+                add("FINDING", "facts-hidden-qualifier", f"facts.md line {hd.line}: a comment under ## Held hides a qualifier "
+                    f"({F.hidden_qualifier(body)!r}), so the line counts as held: {hd.text[:60]}; "
+                    "put it in the visible text if it is true", line=hd.line)
                 code = max(code, FINDINGS)
                 continue
             if _ITEM.match(body):                  # a commented-out or fenced list item, not a note
                 seen_c.add(key)
-                print(f"FINDING facts.md line {hd.line}: a {hd.kind} (opened line {hd.opened}) hides text under "
-                      f"## Held, so it counts as not held: {hd.text[:60]}; delete the {hd.kind} markers if you "
-                      "meant it to count")
+                add("FINDING", "facts-hidden-item",
+                    f"facts.md line {hd.line}: a {hd.kind} (opened line {hd.opened}) hides text under "
+                    f"## Held, so it counts as not held: {hd.text[:60]}; delete the {hd.kind} markers if you "
+                    "meant it to count", line=hd.line)
                 code = max(code, FINDINGS)
         for what, no in sheet.unclosed:
-            print(f"FINDING facts.md line {no}: the {what} opened here never closes, so everything after it "
-                  "is hidden and counts as not held")
+            add("FINDING", "facts-unclosed", f"facts.md line {no}: the {what} opened here never closes, so everything after it "
+                "is hidden and counts as not held", line=no)
             code = max(code, FINDINGS)
     n_topics = 0
     for t in L.topics(cfg):
@@ -782,26 +724,31 @@ def doctor(cfg, fix=False) -> int:
             h, w = L.problems(cfg, t)
             dr, probs = L.audit(cfg, t)
         except (NotEvaluable, UsageError) as e:
-            print(f"NOT EVALUABLE {t}: {e}")
+            add("NOT EVALUABLE", "topic", f"{t}: {e}", topic=t)
             code = max(code, NOT_EVALUABLE)
             continue
         if probs:
-            print(f"NOT EVALUABLE {t}: {len(probs)} log problem(s): {probs[0]}")
+            add("NOT EVALUABLE", "log-damaged", f"{t}: {len(probs)} log problem(s): {probs[0]}", topic=t, problems=len(probs))
             code = max(code, NOT_EVALUABLE)
         for x in h + [x for x in w if ORPHAN in x]:     # history a learner's answers rest on, now unread
-            print(f"FINDING {x}")
+            add("FINDING", "history-unread", x, topic=t)
             code = max(code, FINDINGS)
+        new = L.unsynced(cfg, t)
+        if new:
+            add("NOT EVALUABLE", "unsynced", f"{t}: {len(new)} concept(s) in syllabus.md are not synced, so every "
+                f"view leaves them out; `{H.PROG} sync {t}`", topic=t, concepts=len(new))
+            code = max(code, NOT_EVALUABLE)
         if dr:
-            print(f"DRIFT {t}: {len(dr)} concept(s); `{H.PROG} rebuild {t} --check`")
+            add("DRIFT", "drift", f"{t}: {len(dr)} concept(s); `{H.PROG} rebuild {t} --check`", topic=t, concepts=len(dr))
             code = max(code, DRIFT)
         lost = L.lost_rows(cfg, t)
         if lost:                      # rows are only appended: fewer means rows were removed by hand
-            print(f"DRIFT {t}: its log holds {lost} row(s) fewer than it once did (removed by hand?); "
-                  f"`{H.PROG} regrade` corrects an answer without removing it; if it was meant, "
-                  f"`{H.PROG} rebuild {t} --accept-shorter`")
+            add("DRIFT", "log-shorter", f"{t}: its log holds {lost} row(s) fewer than it once did (removed by hand?); "
+                f"`{H.PROG} regrade` corrects an answer without removing it; if it was meant, "
+                f"`{H.PROG} rebuild {t} --accept-shorter`", topic=t, rows=lost)
             code = max(code, DRIFT)
     for p in Q.read(cfg)[1]:
-        print(f"NOT EVALUABLE {p}")
+        add("NOT EVALUABLE", "questions", str(p))
         code = max(code, NOT_EVALUABLE)
     if facts and not facts_err:
         for w in G.held_vs_study(cfg, facts):
@@ -812,30 +759,40 @@ def doctor(cfg, fix=False) -> int:
             if stale:
                 H.warn(f"warn: {cfg.upskill.name} is stale; re-run `{H.PROG} jobs upskill`")
         except NotEvaluable as e:
-            H.warn(f"warn: {e}")
+            if cfg.upskill.exists():  # there but unreadable: jobs gaps and next's seed rule cannot run
+                add("NOT EVALUABLE", "upskill", str(e))
+                code = max(code, NOT_EVALUABLE)
+            else:                     # not measured yet: nothing is damaged
+                H.warn(f"warn: {e}")
     from . import modules
-    levels = {"FINDING": FINDINGS, "NOT EVALUABLE": NOT_EVALUABLE, "DRIFT": DRIFT}
     for name, check in modules.doctors():          # the doctor seam: each module checks its own data
+        if study and name.startswith("kenloop.career."):
+            continue
         try:
             found = check(cfg)
         except NotEvaluable as e:                    # a strict ledger refused: say which, check the rest
             found = [("NOT EVALUABLE", f"{name}: {e}")]
         for level, text in found:
-            print(f"{level} {text}")
-            code = max(code, levels[level])
+            add(level, f"module:{name}", text)
+            code = max(code, _LEVEL_CODE[level])
     for w in sorted(LG._NEWER_SAID):        # rows every read above kept but could not credit
-        print(f"FINDING {w}: a value this ken does not know (a newer ken's row?); kept, not read as evidence: upgrade ken")
+        add("FINDING", "newer-value",
+            f"{w}: a value this ken does not know (a newer ken's row?); kept, not read as evidence: upgrade ken")
         code = max(code, FINDINGS)
     newer_format = H.format_of(cfg.home)
-    if newer_format and newer_format > H.FORMAT:
-        print(f"FINDING this home was written by a newer ken (data format {newer_format}; this ken reads "
-              f"{H.FORMAT}): what it does not know is not read; upgrade ken")
+    if newer_format is None:          # there, but no number: which ken wrote this home cannot be told
+        add("NOT EVALUABLE", "format-unreadable", f"{cfg.home / H.FORMAT_FILE} does not hold a format number this "
+            f"ken reads (a newer ken's?); left as it is: whether this ken reads all of the home cannot be told")
+        code = max(code, NOT_EVALUABLE)
+    elif newer_format > H.FORMAT:
+        add("FINDING", "newer-format", f"this home was written by a newer ken (data format {newer_format}; this ken reads "
+            f"{H.FORMAT}): what it does not know is not read; upgrade ken", format=newer_format)
         code = max(code, FINDINGS)
     if not n_roles and not n_topics and code == OK:
         what = (f"{len(roles)} role(s), none with a posting, and no topics" if roles else "0 topic(s), 0 role(s)")
-        print(f"NOT EVALUABLE nothing to check: {what} in {cfg.home}; "
-              "a home with nothing in it is not a clean one")
-        return NOT_EVALUABLE
-    print(f"checked {n_roles} role(s) with a posting, {n_topics} topic(s)" if roles else f"checked {n_topics} topic(s)")
-    print({OK: "CLEAN", FINDINGS: "FINDINGS", NOT_EVALUABLE: "NOT EVALUABLE", DRIFT: "DRIFT"}[code])
-    return code
+        add("NOT EVALUABLE", "empty-home", f"nothing to check: {what} in {cfg.home}; "
+            "a home with nothing in it is not a clean one")
+        return {"items": items, "checked": None, "verdict": "NOT EVALUABLE", "code": NOT_EVALUABLE}
+    return {"items": items, "checked": {"roles": n_roles if roles else None, "topics": n_topics,
+                                        **({"study_only": True} if study else {})},
+            "verdict": _VERDICT[code], "code": code}

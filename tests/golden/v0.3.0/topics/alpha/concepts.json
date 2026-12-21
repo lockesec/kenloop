@@ -1,0 +1,162 @@
+{
+ "concepts": {
+  "net:addresses": {
+   "name": "addresses",
+   "domain": "net",
+   "desc": "how a host is named",
+   "cluster": "",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "net:packet-basics",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "",
+   "level": "",
+   "knowledge": "",
+   "attempts": 1,
+   "tested": 1,
+   "correct": 1,
+   "partials": 0,
+   "streak": 0,
+   "guesses": 0,
+   "hints": 1,
+   "last_seen": "2030-01-06",
+   "by_type": {
+    "applied": {
+     "attempts": 1,
+     "correct": 0
+    }
+   },
+   "stability": 0.212,
+   "difficulty": 6.4133,
+   "interval": 1,
+   "due": "2030-01-07",
+   "last_review": "2030-01-06"
+  },
+  "routing:tables": {
+   "name": "tables",
+   "domain": "routing",
+   "desc": "how a router picks the next hop",
+   "cluster": "",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "mechanism",
+   "rung": "",
+   "same": "",
+   "level": "",
+   "knowledge": "",
+   "predictions": 1,
+   "last_predicted": "2030-01-06",
+   "taught": 1,
+   "last_taught": "2030-01-06",
+   "due": "2030-01-07"
+  },
+  "net:dns": {
+   "name": "dns",
+   "domain": "net",
+   "desc": "how a name becomes an address",
+   "cluster": "",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "",
+   "level": "",
+   "knowledge": ""
+  },
+  "net:datagrams": {
+   "name": "datagrams",
+   "domain": "net",
+   "desc": "a packet sent without a connection",
+   "cluster": "",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "",
+   "level": "",
+   "knowledge": ""
+  },
+  "net:checksums": {
+   "name": "checksums",
+   "domain": "net",
+   "desc": "how corruption is caught",
+   "cluster": "",
+   "scope": "exam",
+   "status": "",
+   "part_of": "net:packet-basics",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "",
+   "level": "",
+   "knowledge": ""
+  },
+  "net:packet-basics": {
+   "name": "packet basics",
+   "domain": "net",
+   "desc": "what a packet carries",
+   "cluster": "",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "packets",
+   "level": "",
+   "knowledge": "",
+   "attempts": 2,
+   "tested": 2,
+   "correct": 2,
+   "partials": 0,
+   "streak": 2,
+   "guesses": 0,
+   "hints": 0,
+   "last_seen": "2030-01-13",
+   "correct_days": [
+    "2030-01-06",
+    "2030-01-13"
+   ],
+   "by_type": {
+    "recall": {
+     "attempts": 1,
+     "correct": 1
+    },
+    "applied": {
+     "attempts": 1,
+     "correct": 1
+    }
+   },
+   "by_conf": {
+    "high": {
+     "attempts": 1,
+     "correct": 1
+    },
+    "med": {
+     "attempts": 1,
+     "correct": 1
+    }
+   },
+   "stability": 21.4114,
+   "difficulty": 2.1112,
+   "interval": 21,
+   "due": "2030-02-03",
+   "last_review": "2030-01-13"
+  }
+ },
+ "log_rows": 6
+}

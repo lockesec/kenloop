@@ -2,7 +2,7 @@
 `ken doctor` names the break as a hint so the near miss is visible; it changes no exit code."""
 from kenloop.career import facts as F
 
-from conftest import run
+from conftest import doctor, item, run
 
 
 def test_a_wrap_inside_a_held_item_is_named():
@@ -27,6 +27,16 @@ def test_doctor_prints_the_hint_and_keeps_its_exit(cfg, home, capsys):
     code_clean = run(home, "doctor")[0]
     (home / "facts.md").write_text("## Held\n- Microsoft\n  365\n- Python\n")
     capsys.readouterr()
-    code, out = run(home, "doctor", capsys=capsys)
-    assert "hint: facts.md line 3" in out.out and "'Microsoft' and '365'" in out.out
+    code, d = doctor(home, capsys)
+    found = item(d, "facts-wrap")
+    assert found["level"] == "hint" and found["line"] == 3 and "'Microsoft' and '365'" in found["text"]
     assert code == code_clean
+
+
+# --- held wraps read setext headings and rules -------------------------------------------------------
+
+def test_held_wraps_reads_setext_headings_and_rules():
+    from kenloop.career import facts as F
+    assert F.held_wraps("# Me\n\nHeld\n----\n- Python and\n  Bash\n\nOther\n-----\n- x\n  y\n") == [(6, "and", "Bash")]
+    assert F.held_wraps("## Held\n- a b\n---\n- c\n") == []
+

@@ -131,14 +131,16 @@ def height_of(rows, depth: str) -> tuple:
 
 
 # Grey is a number, not a category: what is learned fast for an exam is forgotten fast too. The
-# scheduler's own forgetting curve says how much of a held concept is likely still there; the bands only name ranges of it, and the number is always printed beside them.
+# scheduler's own forgetting curve says how much of a held concept is likely still there; the bands only name ranges of it, and
+# the number is always printed beside them.
 # fresh = at or above the retention the scheduler aims for.
 BANDS = ((fsrs.DESIRED_RETENTION, "fresh"), (0.7, "fading"), (0.0, "faded"))
 
 
 def recall_now(cfg, slug, cid) -> tuple:
     """(predicted recall today 0-1 or None, last review day or ""): FSRS retrievability from the
-    concept's stability and the days since its last scheduled review (fsrs.last_review). None when nothing was ever scheduled, or when the last review reads after
+    concept's stability and the days since its last scheduled review (fsrs.last_review). None when nothing was ever scheduled,
+    or when the last review reads after
     today (a clock that moved back): absence, never 0 and never fresh. A PREDICTION with default
     parameters, not fitted to this learner."""
     c = L.load_state(cfg, slug)["concepts"][cid]

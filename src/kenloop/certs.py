@@ -10,12 +10,12 @@ facts.md line, the owner pastes it - nothing here writes facts.md.
 """
 from __future__ import annotations
 
-import datetime as _dt
-
 from .core import fsrs
 from .core import home as H
 from .core import learn as L
 from .core import ledger as LG
+from .core import syllabus as SY
+from .core.names import slugify
 from .core.errors import NOT_EVALUABLE, OK, NotEvaluable, UsageError
 
 
@@ -23,10 +23,7 @@ def set_exam_date(cfg, slug, set_=None, clear=False) -> int:
     L.need_topic(cfg, slug)
     conf = L.load_config(cfg, slug)
     if set_:
-        try:
-            d = H.iso_date(set_)
-        except ValueError as e:
-            raise UsageError(f"--set {set_!r} is not YYYY-MM-DD") from e
+        d = H.parse_day_arg(set_, "--set")
         if d <= H.today():
             raise UsageError(f"--set {set_} is not in the future")
         L.set_key(conf, "deadline", d.isoformat())
@@ -57,10 +54,13 @@ def show_exam(cfg, slug) -> int:
     cons = [(cid, c) for cid, c in state["concepts"].items() if c.get("scope", "exam") == "exam"]
     if not cons:
         raise NotEvaluable(f"{slug} has no exam-scope concepts: exam readiness cannot be judged")
+    if ex < H.today():
+        print(f"{slug}: {past_exam(slug, ex)}")
+        return L.log_verdict(cfg, slug)
     print(f"{slug}: exam {ex} ({(ex - H.today()).days} days)")
     for cid, c in cons:
         if not c.get("stability"):
-            print(f"  {cid}: not studied")
+            print(f"  {cid}: " + ("no cold answer yet" if L.studied(c) else "not studied"))
             continue
         prev = fsrs.last_review(c)
         r = fsrs.retrievability(c["stability"], (ex - prev).days)
@@ -69,19 +69,36 @@ def show_exam(cfg, slug) -> int:
     return L.log_verdict(cfg, slug)
 
 
+def past_exam(slug, ex) -> str:
+    return (f"the exam date {ex} has passed: sat it and passed, `{H.PROG} cert passed {slug} --on {ex}`; moved, "
+            f"`{H.PROG} cert exam-date {slug} --set YYYY-MM-DD`; no date now, `--clear`")
+
+
 EXAM_PASS = 85      # percent; below it, the misses are the next drill
 
 
 def exam(cfg, slug, n=20) -> int:
     """A practice exam: n questions drawn across the exam-scope concepts, each domain in
-    proportion to its size (largest remainder), least recently seen first, rotating through
-    the banked questions. Your assistant asks them all unaided, grades them, and records each
+    proportion to its size, or, when the `## Path` rungs carry `:: weight:N`, each rung by its share of
+    the real exam (largest remainder); least recently seen first, rotating through the banked questions.
+    Your assistant asks them all unaided, grades them, and records each
     with --mode exam."""
     cons = {cid: c for cid, c in L.load_state(cfg, slug)["concepts"].items() if c.get("scope", "exam") == "exam"}
     if not cons:
         print(f"NOT EVALUABLE {slug}: no exam-scope concepts, so there is no exam to sit; "
               f"study it with `{H.PROG} quiz {slug}` instead")
         return NOT_EVALUABLE
+    weights = SY.path_weights(L.read_syllabus(cfg, slug))
+
+    def part(c):
+        return slugify(c.get("rung") or c.get("domain", "")) if weights else c.get("domain", "")
+    every = len(cons)
+    if weights:
+        cons = {cid: c for cid, c in cons.items() if weights.get(part(c))}
+        if not cons:
+            raise NotEvaluable(f"{slug}: no rung with an exam weight has a concept, so there is nothing to draw from; "
+                               "check the `:: weight:N` markers under ## Path")
+    empty = sorted(set(k for k, w in weights.items() if w) - {part(c) for c in cons.values()})
     bank = L.load_bank(cfg, slug)
     short = ""
     if n > len(cons):
@@ -90,8 +107,9 @@ def exam(cfg, slug, n=20) -> int:
                  "the tutor writes each a new question (fewer with `--n`)")
     by_dom: dict = {}
     for cid, c in cons.items():
-        by_dom.setdefault(c.get("domain", ""), []).append((cid, c))
-    raw = {d: n * len(v) / len(cons) for d, v in by_dom.items()}
+        by_dom.setdefault(part(c), []).append((cid, c))
+    share = {d: weights[d] if weights else len(v) for d, v in by_dom.items()}
+    raw = {d: n * w / sum(share.values()) for d, w in share.items()}
     alloc = {d: int(r) for d, r in raw.items()}
     for d in sorted(raw, key=lambda d: (-(raw[d] - int(raw[d])), d))[:n - sum(alloc.values())]:
         alloc[d] += 1
@@ -105,9 +123,16 @@ def exam(cfg, slug, n=20) -> int:
             k = drawn[cid] = drawn.get(cid, -1) + 1        # this concept's k-th draw in the exam
             # each banked question once; past them, a fresh question, never a repeat
             picks.append((cid, c, qs[(c.get("attempts", 0) + k) % len(qs)] if k < len(qs) else None))
-    depth = len(L.load_state(cfg, slug)["concepts"]) - len(cons)
+    depth = len(L.load_state(cfg, slug)["concepts"]) - every
     print(f"practice exam: {slug}, {len(picks)} question(s) across {len(by_dom)} domain(s); pass at {EXAM_PASS}%"
-          + (f"; {depth} depth-scope concept(s) left out" if depth else "") + short)
+          + (f"; {depth} depth-scope concept(s) left out" if depth else "")
+          + ("; drawn by the exam weights in ## Path" if weights else "")
+          + (f"; {every - len(cons)} concept(s) on rungs with no exam weight left out" if every > len(cons) else "")
+          + short)
+    if empty:
+        total = sum(weights.values())
+        print(f"NOT COVERED: {100 * sum(weights[d] for d in empty) / total:.0f}% of the exam by weight is on rung(s) with "
+              f"no concept yet ({', '.join(empty)}): the draw, and any score from it, leaves that part out")
     print("Ask every question unaided, grade them, give the score against the pass mark, then record each:")
     print(f"  {H.PROG} record {slug} CONCEPT ok|partial|miss --mode exam\n")
     for i, (cid, c, q) in enumerate(picks, 1):
@@ -118,6 +143,72 @@ def exam(cfg, slug, n=20) -> int:
     print(f"\nAt {EXAM_PASS}% or more the milestone is met; below it, the misses are the next drill "
           f"(`{H.PROG} quiz {slug} --weak`).")
     return L.log_verdict(cfg, slug)
+
+
+# --- what `next` and `doctor` say about an exam --------------------------------------------------
+
+PRACTICE_EVERY = 14     # days after a practice exam before `next` offers another
+PRACTICE_READY = 0.5    # the share of exam concepts studied before a practice exam says much
+
+
+def _rule_exam_date(c) -> None:
+    """An exam date behind you steers nothing and hides that it is wrong: ask, first thing."""
+    past = sorted((ex, t) for t in c.active if (ex := L.exam_date(L.load_config(c.cfg, t))) and ex < c.today)
+    if past:
+        ex, t = past[0]
+        c.add("exam-date", "fired", f"{len(past)} exam date(s) in the past", H.cl("cert", "exam-date", t),
+              f"{t}: {past_exam(t, ex)}")
+    else:
+        c.add("exam-date", "not fired", "no exam date is in the past")
+
+
+def _rule_practice(c) -> None:
+    """A topic you mean to pass, half of it studied, with banked questions and no practice exam in two
+    weeks. It outranks reviews: an exam answer on a due concept is its review too, and without this
+    the reviews of a busy topic keep the exam out of sight for good."""
+    ready = []
+    for t in c.active:
+        conf = L.load_config(c.cfg, t)
+        if not (conf.get("intent") == "pass" or "cert" in conf.get("outlets", [])):
+            continue
+        cons = {k: x for k, x in L.load_state(c.cfg, t)["concepts"].items() if x.get("scope", "exam") == "exam"}
+        bank = L.load_bank(c.cfg, t)
+        banked = sum(1 for k in cons if bank.get(k))
+        seen = sum(1 for x in cons.values() if L.studied(x))
+        if not cons or not banked or seen < PRACTICE_READY * len(cons):
+            continue
+        last = max((r["date"] for r in L.history(c.cfg, t)[0] if r.get("mode") == "exam"), default="")
+        if last and (c.today - H.iso_date(last)).days < PRACTICE_EVERY:
+            continue
+        ex = L.exam_date(conf)
+        ready.append((ex.isoformat() if ex else "9999", last, t, seen, len(cons), ex))
+    if ready:
+        _e, last, t, seen, n, ex = sorted(ready, key=lambda x: x[:3])[0]
+        c.add("practice", "fired", f"{len(ready)} topic(s) ready for a practice exam", H.cl("cert", "exam", t),
+              (f"last practice exam in {t}: {last}" if last else f"no practice exam yet in {t}")
+              + f", {seen} of {n} exam concepts studied"
+              + (f"; exam in {(ex - c.today).days} day(s)" if ex else
+                 f"; no exam date set (`{H.PROG} cert exam-date {t} --set YYYY-MM-DD`)"))
+    else:
+        c.add("practice", "not fired", "no topic to pass is half studied, banked and without a recent practice exam")
+
+
+def rules() -> list:
+    return [("exam-date", _rule_exam_date, "deadline"), ("practice", _rule_practice, "exam-date")]
+
+
+def doctor(cfg) -> list:
+    """An exam date in the past on a topic not passed: the schedule and every countdown read it."""
+    out = []
+    for t in L.topics(cfg):
+        try:
+            conf = L.load_config(cfg, t)
+        except NotEvaluable:
+            continue                      # a damaged topic.json is the topic check's finding
+        ex = L.exam_date(conf)
+        if ex and ex < H.today() and not L.get_key(conf, "complete"):
+            out.append(("FINDING", f"{t}: {past_exam(t, ex)}"))
+    return out
 
 
 CREDENTIAL_SUFFIX = "credential"
@@ -174,10 +265,7 @@ def passed(cfg, slug, on=None, emit=False, clear=False) -> int:
     elif on is None:
         d = H.today()
     else:
-        try:
-            d = H.iso_date(on)
-        except ValueError as e:
-            raise UsageError(f"--on {on!r} is not YYYY-MM-DD") from e
+        d = H.parse_day_arg(on, "--on")
         if d > H.today():
             raise UsageError(f"--on {on} is in the future: record a pass once it has happened")
     block = credential_block(slug, title, d.isoformat())    # refuse before writing anything
@@ -268,10 +356,7 @@ def record_assessment(cfg, slug, source, areas, on=None, overall=None, note=None
     domains = {c.get("domain", "") for c in cons.values() if c.get("scope", "exam") == "exam"} - {""}
     if not domains:
         raise NotEvaluable(f"{slug} has no exam-scope concepts: an assessment has nothing to map onto")
-    try:
-        day = H.iso_date(on) if on else H.today()
-    except ValueError as e:
-        raise UsageError(f"--on {on!r} is not YYYY-MM-DD") from e
+    day = H.parse_day_arg(on, "--on") if on else H.today()
     if day > H.today():
         raise UsageError(f"--on {on} is in the future")
     if overall is not None and not 0 <= overall <= 100:

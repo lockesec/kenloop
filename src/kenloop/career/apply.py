@@ -8,7 +8,6 @@ have filled in unless you pass --force.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from ..core import home as H
 from ..core.errors import OK, NotEvaluable, Refused
@@ -49,7 +48,7 @@ def _typed(v, kind) -> list:
 
 
 def _proof(v, term) -> str:
-    ev = J._evidence(term.lower(), v["facts"], v["lex"])
+    ev = J.term_evidence(term.lower(), v["facts"], v["lex"])
     return " / ".join('"' + re.sub(r"^[-*+]\s+", "", e) + '"' for e in ev) if ev else "(held)"
 
 
@@ -69,8 +68,7 @@ def stories(cfg) -> tuple:
     rel = cfg.profile.get("stories", "")
     if not rel:
         return [], "no story bank: set `[profile] stories` to a Markdown file with one `### Title` per story"
-    p = Path(rel).expanduser()
-    p = p if p.is_absolute() else cfg.home / p
+    p = H.home_path(cfg.home, rel)
     if not p.is_file():
         raise NotEvaluable(f"[profile] stories = {rel!r}: no such file")
     out, title, body = [], None, []
@@ -216,8 +214,7 @@ def email(cfg, slug, force=False) -> int:
           [t for t in v["terms"] if t.lower() in v["held"]]
     pdfs = []
     if meta.get("pdf_dir"):
-        d = Path(meta["pdf_dir"]).expanduser()
-        d = d if d.is_absolute() else cfg.home / d
+        d = H.home_path(cfg.home, meta["pdf_dir"])
         pdfs = sorted(x.name for x in d.glob("*.pdf")) if d.is_dir() else []
     attach = [f"[ ] {n}" for n in pdfs] or [f"[ ] no PDFs yet: `{H.PROG} jobs build {slug}`"]
     out = [f"# Application email: {v['company']} — {v['role']}", "",
@@ -232,5 +229,6 @@ def email(cfg, slug, force=False) -> int:
            f"Hi {FILL} name, I have applied for the {v['role']} role at {v['company']}. {FILL} one sentence from the "
            "material below. Happy to share more if useful.", "",
            "## Material (the posting's asks you hold, with your proof)", ""]
-    out += [f"- {t.lower()}: {_proof(v, t)}" for t in req[:6]] or ["- (you hold nothing this posting names: is this the right role?)"]
+    out += [f"- {t.lower()}: {_proof(v, t)}" for t in req[:6]] or [
+        "- (you hold nothing this posting names: is this the right role?)"]
     return _write(cfg, slug, "email.md", "\n".join(out) + "\n", force)

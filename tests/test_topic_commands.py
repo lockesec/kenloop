@@ -5,7 +5,9 @@ import pytest
 
 from kenloop import cli
 from kenloop.career import config as CC
-from conftest import run
+from kenloop.core import learn as L
+
+from conftest import make_topic, run
 
 
 def _damage(demo):
@@ -87,7 +89,6 @@ def test_calibration_on_a_missing_topic_is_usage(home, capsys):
 def test_exam_date_cleared_wording(tmp_path, capsys):
     h = _mk(tmp_path)
     assert cli.main(["--home", str(h), "cert", "exam-date", "t1", "--set", "2031-01-01"]) == 0
-    capsys.readouterr()
     rc, out = run(h, "cert", "exam-date", "t1", "--clear", capsys=capsys)
     assert rc == 0 and "exam date cleared;" in out.out and "cleared saved" not in out.out, out.out
 
@@ -97,8 +98,24 @@ def test_exam_date_cleared_with_a_damaged_log_reads_cleared_and_saved(tmp_path, 
     assert cli.main(["--home", str(h), "cert", "exam-date", "t1", "--set", "2031-01-01"]) == 0
     with open(h / "topics" / "t1" / "log.jsonl", "a", encoding="utf-8") as fh:
         fh.write("garbage\n")
-    capsys.readouterr()
     rc, out = run(h, "cert", "exam-date", "t1", "--clear", capsys=capsys)
     assert rc == 2 and "exam date cleared and saved; schedules NOT re-derived" in out.out, out.out
     assert cli.main(["--home", str(h), "cert", "exam-date", "t1", "--set", "2031-02-01"]) == 2
     assert "exam date 2031-02-01 saved; schedules NOT" in capsys.readouterr().out
+
+
+# --- a near-duplicate topic; a loose concept name ----------------------------------------------------
+
+def test_a_new_topic_close_to_an_existing_one_is_named(cfg, home, capsys):
+    """`ken plan` with a typo'd slug silently made a second topic."""
+    L.plan(cfg, "python-basics")
+    _, out = run(home, "plan", "pyton-basics", capsys=capsys)
+    assert "close to the existing python-basics" in out.err
+
+
+def test_a_loose_concept_name_says_what_it_was_read_as(cfg, home, capsys):
+    """'chord' recorded a graded answer for chords:open-chords with no echo of the match."""
+    make_topic(cfg, home, "g", ["chords :: open chords :: G"])
+    _, out = run(home, "record", "g", "open", "ok", capsys=capsys)
+    assert "'open' read as chords:open-chords" in out.err
+

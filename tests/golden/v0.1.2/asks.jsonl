@@ -1,0 +1,2 @@
+{"event": "ask", "id": "q1", "date": "2030-01-06", "question": "Why does DNS use UDP?"}
+{"event": "rung", "ask": "q1", "date": "2030-01-06", "topic": "alpha", "concept": "net:datagrams"}

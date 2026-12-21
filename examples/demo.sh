@@ -17,7 +17,7 @@ say() {   # print the command as typed: quote an argument with a space; an argum
 cl() { say "$@"; ken "$@"; }
 clx() { say "$@"; ken "$@" || echo "(exit $?)"; }   # a non-zero exit is part of the story
 
-# Study first: a topic studied for its own sake, a graded dialogue, a question.
+# Study first: a quiz, a graded dialogue, a question.
 cl board
 say quiz http-fundamentals --interactive --n 4 "  (answers scripted)"
 printf 'c\nh\n2\n?\n?\nAccept\nm\no\nthe same headers repeat\nm\no\nHttpOnly\nh\no\n' \

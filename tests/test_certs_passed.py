@@ -8,7 +8,7 @@ from kenloop.career import facts as F
 from kenloop.core import learn as L
 from kenloop.core.errors import UsageError
 
-from conftest import run
+from conftest import run, session
 
 
 @pytest.fixture
@@ -82,12 +82,11 @@ def test_a_passed_topic_leaves_next_and_due_but_named_review_still_works(cfg, ho
     assert reviews()["status"] == "fired" and "secplus" in reviews()["argv"]
     certs.passed(cfg, "secplus", "2030-03-18")
     assert reviews()["status"] == "not fired"
-    capsys.readouterr()
-    run(home, "due", capsys=None)
-    out = capsys.readouterr().out
-    assert "secplus: complete (exam passed 2030-03-18), off the schedule" in out and "net:ports" not in out
-    run(home, "due", "secplus")
-    assert "net:ports" in capsys.readouterr().out                           # going back by name still works
+    d = L.due_data(cfg)
+    assert d["off_schedule"] == [{"topic": "secplus", "passed": "2030-03-18"}]
+    assert "secplus" not in [t["topic"] for t in d["topics"]]
+    (t,) = L.due_data(cfg, "secplus")["topics"]
+    assert "net:ports" in [r["concept"] for r in t["rows"]]                 # going back by name still works
     assert L.load_state(cfg, "secplus")["concepts"]["net:ports"]["attempts"] == 1   # record untouched
 
 
@@ -106,8 +105,8 @@ def test_a_passed_topic_set_to_keep_studying_stays_on_the_schedule(cfg, home, ce
     assert code == 0 and "still studied" in out.out
     assert "secplus" in L.scheduled_topics(cfg) and L.off_schedule(cfg, "secplus") == ""
     assert L.passed_on(cfg, "secplus") == "2030-03-18"                    # the credential stands
-    code, out = run(home, "due", capsys=capsys)
-    assert "secplus: 0 due" in out.out and "off the schedule" not in out.out
+    d = L.due_data(cfg)
+    assert d["off_schedule"] == [] and [(t["topic"], t["due"]) for t in d["topics"]] == [("secplus", 0)]
     run(home, "settings", "secplus", "--keep-studying", "off")
     assert "secplus" not in L.scheduled_topics(cfg) and "keep_studying" not in L.load_config(cfg, "secplus")
 
@@ -132,8 +131,7 @@ def test_keep_studying_before_a_pass_says_when_it_applies_and_doctor_flags_a_bad
 def test_session_and_pass_clear_say_keep_studying(cfg, home, cert, capsys):
     run(home, "cert", "passed", "secplus", "--on", "2030-03-18")
     run(home, "settings", "secplus", "--keep-studying", "on")
-    capsys.readouterr()
-    run(home, "session", "secplus")
-    assert "still studied" in capsys.readouterr().out
+    d = session(home, capsys, "secplus")[1]
+    assert d["complete"] == "2030-03-18" and d["keep_studying"] is True
     code, out = run(home, "cert", "passed", "secplus", "--clear", capsys=capsys)
     assert "keep studying stays set" in out.out

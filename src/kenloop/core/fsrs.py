@@ -126,9 +126,12 @@ def last_review(c: dict) -> _dt.date | None:
     return None
 
 
-def update(c: dict, g: int, today: _dt.date, exam: _dt.date | None = None) -> None:
-    """Schedule concept `c` after a review graded `g` on `today`."""
+def update(c: dict, g: int, today: _dt.date, exam: _dt.date | None = None) -> float | None:
+    """Schedule concept `c` after a review graded `g` on `today`. Returns the recall the schedule
+    PREDICTED for this review (retrievability at the elapsed days), or None when it made no
+    prediction: a first review, or a second look the same day."""
     s, d = c.get("stability"), c.get("difficulty")
+    predicted = None
     if not s or not d:
         s2, d2 = initial_stability(g), initial_difficulty(g)
     else:
@@ -136,10 +139,12 @@ def update(c: dict, g: int, today: _dt.date, exam: _dt.date | None = None) -> No
         t = (today - prev).days if prev else 1
         if t < 1:
             s2 = short_term_stability(s, g)
-        elif g == AGAIN:
-            s2 = forget_stability(d, s, retrievability(s, t))
         else:
-            s2 = recall_stability(d, s, retrievability(s, t), g)
+            predicted = retrievability(s, t)
+            if g == AGAIN:
+                s2 = forget_stability(d, s, predicted)
+            else:
+                s2 = recall_stability(d, s, predicted, g)
         d2 = next_difficulty(d, g)
     interval = 1 if g == AGAIN else next_interval(s2)
     interval, why = exam_clamp(interval, exam, today, s2)
@@ -151,3 +156,4 @@ def update(c: dict, g: int, today: _dt.date, exam: _dt.date | None = None) -> No
         c["exam_clamp"] = why
     else:
         c.pop("exam_clamp", None)
+    return predicted

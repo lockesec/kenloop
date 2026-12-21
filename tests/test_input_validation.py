@@ -14,7 +14,8 @@ from kenloop.career import roles as R
 from kenloop.career import sources as S
 from kenloop.core.errors import NotEvaluable
 from kenloop.career import config as CC
-from conftest import run
+
+from conftest import doctor, item, run
 
 
 def _fixture_cfg(home, data):
@@ -212,7 +213,6 @@ def test_a_non_utf8_log_row_is_a_damaged_row_not_an_internal_error(tmp_path, cap
     h = _mk(tmp_path)
     log = h / "topics" / "t1" / "log.jsonl"
     log.write_bytes(b'{"date": "2030-03-20", "concept": "x", "result": "ok"}\n\xff\xfe broken\n')
-    capsys.readouterr()
     rc, out = run(h, "validate", "t1", capsys=capsys)
     s = out.out + out.err
     assert "internal error" not in s and "log.jsonl line 2" in s and "UTF-8" in s, s
@@ -224,18 +224,17 @@ def test_a_non_utf8_log_row_is_a_damaged_row_not_an_internal_error(tmp_path, cap
 def test_a_non_utf8_posting_names_the_file(tmp_path, capsys):
     h = _mk(tmp_path)
     (h / "roles" / "acme-dev" / "jd.txt").write_bytes(b"We need REST \xff\xfe")
-    capsys.readouterr()
     rc, out = run(h, "jobs", "check", "acme-dev", capsys=capsys)
     assert rc == 2 and "jd.txt" in out.err and "internal error" not in out.err, out
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert rc == 2 and "jd.txt" in out.out and "UTF-8" in out.out, out
+    rc, d = doctor(h, capsys)
+    found = item(d, "posting")
+    assert rc == 2 and found["role"] == "acme-dev" and "jd.txt" in found["text"], d
 
 
 @pytest.mark.parametrize("name", ["syllabus.md", "questions.md"])
 def test_a_non_utf8_topic_file_names_the_file(tmp_path, capsys, name):
     h = _mk(tmp_path)
     (h / "topics" / "t1" / name).write_bytes(b"## Concepts\n- x :: \xff\n")
-    capsys.readouterr()
     rc, out = run(h, "validate", "t1", capsys=capsys)
     assert rc == 2 and name in (out.out + out.err) and "internal error" not in (out.out + out.err), out
 
@@ -296,3 +295,49 @@ def test_a_coverage_pct_that_is_not_a_percentage_is_named(cov, bad):
     """`coverage_pct: "x"` once crashed `next`, `session` and `jobs rank` (unary minus on text)."""
     m = {"company": "A", "role": "B", "status": "found", "coverage_pct": cov}
     assert bool(R.meta_problem(m)) is bad
+
+
+# --- slugs that are paths; control characters in posting text ----------------------------------------
+
+@pytest.mark.parametrize("slug", ["..", "../../victim", "a/b", "."])
+def test_a_slug_that_is_a_path_is_refused_and_nothing_is_written(home, tmp_path, slug):
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "syllabus.md").write_text("## Concepts\n- d :: a :: about a\n")
+    code, _ = run(home, "sync", slug)
+    assert code == 64
+    assert not (victim / "concepts.json").exists() and not (home / "concepts.json").exists()
+
+
+def test_an_absolute_slug_is_refused(home, tmp_path):
+    victim = tmp_path / "victim2"
+    victim.mkdir()
+    (victim / "syllabus.md").write_text("## Concepts\n- d :: a :: about a\n")
+    assert run(home, "sync", str(victim))[0] == 64
+    assert not (victim / "concepts.json").exists()
+
+
+def test_posting_text_loses_terminal_control_characters_but_keeps_its_layout():
+    p = S._norm("fixture", "o", "1", "Eng \x1b]0;pwned\x07\x1b[2J\x1b[31mRED\x85", "Remote\x1b[1m", "u",
+                "line one\n\tline two\r\nend\x07")
+    assert not any(ch in p[k] for k in ("title", "location", "jd") for ch in "\x1b\x07\x85\x7f")
+    assert p["jd"].startswith("line one\n\tline two\r\nend")
+    assert set(p["sanitised"]) >= {"title", "location", "jd"}
+
+
+# --- counts and non-UTF-8 files are refused or named -------------------------------------------------
+
+def test_sessions_n_zero_is_refused(cfg, home, capsys):
+    code, out = run(home, "sessions", "--n", "0", capsys=capsys)
+    assert code != 0 and "1 or more" in out.err
+
+
+def test_a_profile_that_is_not_utf8_is_named_as_a_read(cfg, home, capsys):
+    """A non-UTF-8 profile.md or learner.md read as 'text that cannot be WRITTEN', no file named."""
+    (home / "profile.md").write_bytes(b"# P\n\xff\n")
+    code, out = run(home, "profile", capsys=capsys)
+    assert code == 2 and "profile.md" in out.err and "not valid UTF-8" in out.err
+    (home / "learner.md").write_bytes(b"x\xff\n")
+    code, out = run(home, "note", "--learner", "hi", capsys=capsys)
+    assert code == 2 and "learner.md" in out.err
+

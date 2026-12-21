@@ -8,15 +8,18 @@ test is `tests/test_modules.py` (with `tests/test_skills.py` and `tests/test_lay
 ## The kernel
 
 `core/learn.py` (the record: rows, `facets`, `repeats`, `apply_row`, replay and audit),
-`core/fsrs.py` (the schedule), `core/ledger.py` (every append-only file), `core/height.py` (the
-pyramid, derived), the topic settings, and `home`, `errors`, `names`. Around the kernel
+`core/syllabus.py` (the syllabus grammar: concept lines, `## Path` rungs, the question bank; pure
+text in, data out, re-exported by `learn`), `core/fsrs.py` (the schedule), `core/ledger.py` (every
+append-only file), `core/height.py` (the pyramid, derived), the topic settings, and `home`,
+`errors`, `names`. Around the kernel
 in `core/` sit `plan.py` (create and sync a topic, bank questions), `quiz.py` (selection and the
 quiz), `reviews.py` (due, graduation evidence, misconceptions, calibration) and `integrity.py`
 (rename, rebuild, validate, brief); `learn` re-exports their names, and they reach the kernel
 only through `learn.`. Only the kernel moves
 credit or the schedule, or writes derived state. Its invariants:
 
-1. One idea, one record: the same idea in two topics (a shared `:: same:` key) is one held set.
+1. One idea, one record per topic: a shared `:: same:` key pools nothing; credit crosses topics only
+   through a confirmed `contains` link, read by `height.holders()`.
 2. One path from an answer to state: `apply_row`. Height, views, `next`, notes, sessions and
    dialogues are derived or advisory.
 3. Credit needs an unaided answer on the first look at the idea that day. Teaching, guesses
@@ -33,6 +36,7 @@ credit or the schedule, or writes derived state. Its invariants:
 | commands | `commands(groups)`: adds parsers to `groups[""]` (top level) or `groups["jobs"]`; each sets `run=fn(cfg, ns) -> exit code` | `cli.build_parser` via `modules.register` |
 | ledgers | a `LEDGER` file name, declared in `core/ledger.py` `LEDGERS`; reads with `ledger.read`, writes with `ledger.append` | `.gitattributes`, `doctor`, the docs' data list |
 | rules | `rules() -> [(name, fn(ctx), after)]`: a rule for `next`, inserted after the named one; it reports through `ctx.add` and writes nothing | `loop.evaluate` via `modules.rules` |
+| board | `board_lines(cfg) -> [str]`: lines printed under `ken board`'s table (not in `--json`) | `study._board` via `modules.boards` |
 | doctor | `doctor(cfg) -> [(level, text)]`, level FINDING, NOT EVALUABLE or DRIFT | `loop.doctor` via `modules.doctors` (worst wins) |
 | offers | an object with `prefix`, `offers(cfg, slug, reached_only)`, `check_source(cfg, source, rows)` and `report(cfg, rows, slug)`, registered with `core/branches.register_provider` at import: its offers join `ken branch`, `session` and `talk`, its `<prefix>:N` keys are checked by it, its lines join the branch report | `core/branches.py` (`kenloop.scouts` is one) |
 | skills | a skill under `skills/` with `modes:` in its frontmatter; every record mode has exactly one owner, every `ken` command a skill names must parse | `tests/test_skills.py` |
@@ -54,6 +58,7 @@ import the career sidecar. A module may read anything the kernel exposes.
 | `kenloop.core.focus` | `ken focus`: what `next` points at (focus.jsonl); a doctor check for a focus on a removed topic |
 | `kenloop.session` | `ken session`, `ken note`, `ken taught`: the view a tutor starts from, and the tutor's notes |
 | `kenloop.scouts` | `ken scout`: predicted branches (scouts.jsonl), offered through the offers seam once their concept is studied, scored when decided; a doctor check for damaged lines |
+| `kenloop.curiosity` | `ken explore`: curiosity entries (curiosity.jsonl), never graded; bridges into studied concepts, gated by a one-sentence structural mapping, scored by outcome and fading after 60 days; coin-assigned concept pairs for the n = 1 experiment; a board line and a doctor check |
 | `kenloop.journal` | `ken close`, `ken sessions`: the session journal (sessions.jsonl), never evidence |
 | `kenloop.printout` | `ken print`: a topic's reference sheet and session printouts rendered as pages, never evidence |
 | `kenloop.notes` | `ken notes`: every note a topic collected (printouts, foundations, reading, dialogues) listed, and rendered to one page `ken close` rebuilds; never evidence |

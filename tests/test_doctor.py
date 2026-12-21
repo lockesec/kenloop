@@ -3,6 +3,7 @@ nothing, and says what it checked."""
 import json
 import os
 from pathlib import Path
+import stat
 
 import pytest
 
@@ -10,7 +11,9 @@ from kenloop import cli, loop
 from kenloop.career import facts as F
 from kenloop.career import jobs as J
 from kenloop.career import config as CC
-from conftest import run
+from kenloop.core import learn as L
+
+from conftest import basic_topic, doc_section, doctor, item, kinds, make_topic, run
 
 
 def _cfg(tmp_path, facts_text, resume="REST and Docker\n", toml='[ats]\npacks = ["web"]\n'):
@@ -120,32 +123,28 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_doctor_finding_names_line_and_cause(tmp_path, capsys):
     cfg, h = _cfg(tmp_path, "## Held\n- Python\n- Docker (learning)\n")
-    loop.doctor(cfg)
-    out = capsys.readouterr().out
-    assert "FINDING facts.md line 3" in out and "qualifier" in out and "learning" in out
+    found = item(loop.doctor_data(cfg), "facts-qualified")
+    assert found["level"] == "FINDING" and found["line"] == 3 and "learning" in found["text"]
 
 
 def test_unclosed_comment_after_held_is_a_doctor_finding(tmp_path, capsys):
     cfg, h = _cfg(tmp_path, "## Held\n- Go\n<!-- oops\n- Rust\n")
     assert F.holds("go", cfg.facts.read_text()) and not F.holds("rust", cfg.facts.read_text())
-    loop.doctor(cfg)
-    out = capsys.readouterr().out
-    assert "FINDING facts.md" in out and "never closes" in out and "line 3" in out
+    found = item(loop.doctor_data(cfg), "facts-unclosed")
+    assert found["level"] == "FINDING" and found["line"] == 3
 
 
 def test_doctor_reports_closed_construct_hiding_a_held_line(tmp_path, capsys):
     cfg, _h = _cfg_2(tmp_path, "## Held\n- REST\n<!--\n- Docker\n-->\n")
     capsys.readouterr()
-    assert loop.doctor(cfg) == 1
-    out = capsys.readouterr().out
-    assert "FINDING facts.md line 4" in out and "hides" in out and "comment" in out
+    d = loop.doctor_data(cfg)
+    assert d["code"] == 1 and item(d, "facts-hidden-item")["line"] == 4
 
 
 def test_doctor_ignores_an_ordinary_comment(tmp_path, capsys):
     cfg, _h = _cfg_2(tmp_path, "## Held\n<!-- keep sorted -->\n- REST\n")
     capsys.readouterr()
-    loop.doctor(cfg)
-    assert "hides" not in capsys.readouterr().out
+    assert not {"facts-hidden-item", "facts-hidden-qualifier"} & kinds(loop.doctor_data(cfg))
 
 
 def test_doctor_does_not_say_clean_when_the_resume_is_disguised(tmp_path, capsys):
@@ -153,9 +152,8 @@ def test_doctor_does_not_say_clean_when_the_resume_is_disguised(tmp_path, capsys
     slug, _ = J.intake(cfg, "acme", "dev", jd="We need REST")
     J.check(cfg, slug)
     capsys.readouterr()
-    rc = loop.doctor(cfg)
-    out = capsys.readouterr().out
-    assert rc == 1 and "CLEAN" not in out and "suspicious-characters" in out
+    d = loop.doctor_data(cfg)
+    assert d["verdict"] == "FINDINGS" and item(d, "resume-claim")["claim"] == "suspicious-characters"
 
 
 def test_doctor_stays_clean_for_a_plain_resume(tmp_path, capsys):
@@ -163,32 +161,32 @@ def test_doctor_stays_clean_for_a_plain_resume(tmp_path, capsys):
     slug, _ = J.intake(cfg, "acme", "dev", jd="We need REST")
     J.check(cfg, slug)
     capsys.readouterr()
-    rc = loop.doctor(cfg)
-    assert rc == 0 and "CLEAN" in capsys.readouterr().out
+    assert loop.doctor_data(cfg)["verdict"] == "CLEAN"
 
 
 def test_held_line_spelled_with_a_look_alike_is_a_doctor_finding(tmp_path, capsys):
     cfg, h = _doctor_home(tmp_path, capsys, "## Held\n- REST\n- Dockеr\n", "REST Docker\n")
     assert J.check_claims(cfg, "resumes/resume.md") == 1
     capsys.readouterr()
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert rc == 1 and "FINDING" in out.out and "contradiction" in out.out and "CLEAN" not in out.out, out.out
+    rc, d = doctor(h, capsys)
+    assert rc == 1 and item(d, "resume-claim")["claim"] == "contradiction", d
 
 
 def test_resume_stating_an_unheld_term_is_a_doctor_finding(tmp_path, capsys):
     cfg, h = _doctor_home(tmp_path, capsys, "## Learning\n- Docker\n## Held\n- REST\n", "REST Docker\n")
     assert J.check_claims(cfg, "resumes/resume.md") == 1
     capsys.readouterr()
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert rc == 1 and "docker" in out.out.lower() and "not held" in out.out and "CLEAN" not in out.out, out.out
+    rc, d = doctor(h, capsys)
+    found = item(d, "resume-claim")
+    assert rc == 1 and found["claim"] == "not held" and found["term"].lower() == "docker", d
 
 
 def test_quiet_direction_a_resume_of_held_terms_is_clean(tmp_path, capsys):
     cfg, h = _doctor_home(tmp_path, capsys, "## Held\n- REST\n- Docker\n", "REST Docker\n")
     assert J.check_claims(cfg, "resumes/resume.md") == 0
     capsys.readouterr()
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert rc == 0 and "CLEAN" in out.out, out.out
+    rc, d = doctor(h, capsys)
+    assert rc == 0 and d["verdict"] == "CLEAN", d
 
 
 def test_doctor_scans_the_resume_a_role_names(tmp_path, capsys):
@@ -197,8 +195,8 @@ def test_doctor_scans_the_resume_a_role_names(tmp_path, capsys):
     meta = json.loads((h / "roles" / "acme-dev" / "meta.json").read_text())
     meta["resume"] = "resumes/other.md"
     (h / "roles" / "acme-dev" / "meta.json").write_text(json.dumps(meta))
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert "other.md" in out.out and rc != 0
+    rc, d = doctor(h, capsys)
+    assert rc != 0 and item(d, "resume-claim")["resume"] == "other.md"
 
 
 # --- Doctor reports absence and damage ------------------------------------------------------------
@@ -211,16 +209,15 @@ def test_doctor_with_empty_or_missing_facts_is_not_evaluable(home, capsys, how):
     else:
         (home / "facts.md").unlink()
     capsys.readouterr()
-    rc, out = run(home, "doctor", capsys=capsys)
-    assert rc == 2, out
-    assert "NOT EVALUABLE" in out.out and "facts" in out.out and "CLEAN" not in out.out
+    rc, d = doctor(home, capsys)
+    assert rc == 2 and item(d, "facts")["level"] == "NOT EVALUABLE", d
 
 
 def test_doctor_with_facts_still_clean(home, capsys):
     assert run(home, "plan", "t1")[0] == 0
     capsys.readouterr()
-    rc, out = run(home, "doctor", capsys=capsys)
-    assert rc == 0 and "CLEAN" in out.out
+    rc, d = doctor(home, capsys)
+    assert rc == 0 and d["verdict"] == "CLEAN"
 
 
 def test_doctor_names_a_missing_resume_and_exits_2(tmp_path, capsys):
@@ -228,31 +225,30 @@ def test_doctor_names_a_missing_resume_and_exits_2(tmp_path, capsys):
     assert cli.main(["--home", str(h), "jobs", "check", "acme-dev"]) == 0
     (h / "resumes" / "resume.md").unlink()
     capsys.readouterr()
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert rc == 2 and "acme-dev" in out.out and "no resume found" in out.out, out.out
+    rc, d = doctor(h, capsys)
+    assert rc == 2 and item(d, "resume-missing")["role"] == "acme-dev", d
 
 
 def test_quiet_direction_doctor_with_the_resume_present_is_clean(tmp_path, capsys):
     h = _mk(tmp_path, "## Held\n- REST\n- SQL\n- Docker\n")
     assert cli.main(["--home", str(h), "jobs", "check", "acme-dev"]) == 0
     capsys.readouterr()
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert "no resume found" not in out.out and rc == 0, out.out
+    rc, d = doctor(h, capsys)
+    assert "resume-missing" not in kinds(d) and rc == 0, d
 
 
 def test_doctor_does_not_say_no_roles_when_a_role_has_no_posting(tmp_path, capsys):
     cfg, h = _cfg_5(tmp_path)
     assert cli.main(["--home", str(h), "jobs", "intake", "--company", "a", "--role", "b"]) == 0
     capsys.readouterr()
-    rc, out = run(h, "doctor", capsys=capsys)
-    assert rc == 2 and "0 topic(s), 0 role(s)" not in out.out and "none with a posting" in out.out, out.out
+    rc, d = doctor(h, capsys)
+    assert rc == 2 and "1 role(s), none with a posting" in item(d, "empty-home")["text"], d
 
 
 def test_doctor_on_a_fresh_empty_home_is_not_evaluable(home, capsys):
-    code, out = run(home, "doctor", capsys=capsys)
-    assert code == 2
-    assert "NOT EVALUABLE" in out.out and "0 topic(s), 0 role(s)" in out.out
-    assert "CLEAN" not in out.out
+    code, d = doctor(home, capsys)
+    assert code == 2 and kinds(d) == {"empty-home"} and d["checked"] is None
+    assert "0 topic(s), 0 role(s)" in d["items"][0]["text"]
 
 
 def test_a_clean_doctor_prints_what_it_checked(home, capsys):
@@ -260,8 +256,8 @@ def test_a_clean_doctor_prints_what_it_checked(home, capsys):
     (home / "facts.md").write_text("## Held\n- REST\n")      # doctor also gates the resume's claims
     (home / "resumes" / "resume.md").write_text("REST")
     assert run(home, "jobs", "check", "acme-dev", capsys=capsys)[0] == 0
-    code, out = run(home, "doctor", capsys=capsys)
-    assert code == 0 and "checked 1 role(s)" in out.out and out.out.strip().endswith("CLEAN")
+    code, d = doctor(home, capsys)
+    assert code == 0 and d["checked"] == {"roles": 1, "topics": 0} and d["verdict"] == "CLEAN"
 
 
 def test_demo_doctor_has_no_duplicate_stale_warning(tmp_path):
@@ -299,8 +295,9 @@ def test_a_broken_career_section_still_stops_the_job_search_and_doctor_names_it(
     _broken_career(home)
     code, out = run(home, "jobs", "board", capsys=capsys)
     assert code == 2 and "unknown [wants] key" in out.err
-    code, out = run(home, "doctor", capsys=capsys)
-    assert code == 2 and "NOT EVALUABLE config: unknown [wants] key" in out.out and "job-search checks are skipped" in out.out
+    code, d = doctor(home, capsys)
+    found = item(d, "career-config")
+    assert code == 2 and found["level"] == "NOT EVALUABLE" and "unknown [wants] key" in found["text"]
     code, out = run(home, "next", "--all", capsys=capsys)
     assert all(f"{r:<11} off" in out.out for r in loop.JOB_RULES)
 
@@ -309,3 +306,121 @@ def test_a_toml_syntax_error_still_stops_every_verb(home, capsys):
     (home / "config.toml").write_text("[ats\n")
     assert run(home, "due", capsys=capsys)[0] == 2
 
+
+# --- a bad syllabus marker; a qualifier hidden in a comment ------------------------------------------
+
+def _bad_marker(home):
+    p = home / "topics" / "t" / "syllabus.md"
+    p.write_text(p.read_text() + "- d :: broken :: scope:bogus\n")
+
+
+def test_a_bad_syllabus_marker_is_reported_for_its_topic_and_doctor_finishes(home, capsys):
+    basic_topic(home)
+    _bad_marker(home)
+    code, d = doctor(home, capsys)
+    found = item(d, "topic")
+    assert code == 2 and found["topic"] == "t" and "unknown scope" in found["text"]
+
+
+def test_a_bad_syllabus_marker_does_not_abort_next(home, capsys):
+    basic_topic(home)
+    _bad_marker(home)
+    cli.main(["--home", str(home), "next"])
+    assert "unknown scope" in capsys.readouterr().out
+
+
+def test_doctor_flags_a_qualifier_hidden_in_a_comment(home, capsys):
+    (home / "facts.md").write_text("## Held\n- Docker <!-- not yet, learning -->\n")
+    code, d = doctor(home, capsys)
+    assert code != 0 and item(d, "facts-hidden-qualifier")["line"] == 2
+
+
+def test_doctor_does_not_flag_a_plain_comment(home, capsys):
+    (home / "facts.md").write_text("## Held\n- Docker <!-- from the 2024 job -->\n")
+    assert "facts-hidden-qualifier" not in kinds(doctor(home, capsys)[1])
+
+
+# --- a read-only home; a study-only home; history whose line is gone ---------------------------------
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a non-root POSIX user")
+def test_doctor_names_a_read_only_home(cfg, home, capsys):
+    """Doctor CLEAN on a home where record failed with PermissionError."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    mode = home.stat().st_mode
+    home.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        code, d = doctor(home, capsys)
+    finally:
+        home.chmod(mode)
+    assert code == 2 and "home-read-only" in kinds(d)
+
+
+def test_doctor_does_not_send_a_study_only_home_to_the_job_search(cfg, home, capsys):
+    """'no upskill.json yet: run ken jobs upskill' on every run."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    code, out = run(home, "doctor", "--json", capsys=capsys)
+    assert "upskill" not in out.err and json.loads(out.out)["checked"] == {"roles": None, "topics": 1}
+
+
+def test_doctor_flags_history_whose_syllabus_line_is_gone(cfg, home, monkeypatch, capsys):
+    """A hand-renamed syllabus line orphaned a concept's history; doctor said CLEAN."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    L.record(cfg, "t", "d:c", "ok", quiet=True)
+    (home / "topics" / "t" / "syllabus.md").write_text("## Concepts\n- d :: c renamed :: x\n")
+    L.sync(cfg, "t", quiet=True)
+    code, d = doctor(home, capsys)
+    found = item(d, "history-unread")
+    assert code >= 1 and found["topic"] == "t" and found["text"].startswith("t/d:c: has a history")
+
+
+# --- a damaged strict ledger does not stop doctor half way -------------------------------------------
+
+def test_a_damaged_strict_ledger_does_not_stop_doctor_half_way(cfg, home, capsys):
+    """A damaged focus.jsonl (strict) raised out of the doctor seam: doctor stopped mid-way and
+    the checks after it never ran."""
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    (home / "focus.jsonl").write_text("{broken\n")
+    code, d = doctor(home, capsys)
+    assert code == 2
+    assert any(i["level"] == "NOT EVALUABLE" and "focus" in i["text"] for i in d["items"])
+    assert d["checked"] is not None       # doctor ran to the end
+
+
+
+# --- the JSON report is documented -------------------------------------------------------------------
+
+def test_every_doctor_kind_and_field_is_documented():
+    """The kinds and fields are declared (doctor refuses an item outside them, so every doctor test
+    run checks what it emits); the doc must name each declared one. This read the function's source
+    with a regex before, which a kind passed in a variable would have slipped past."""
+    import re
+    section = doc_section("doctor --json")
+    named = set(re.findall(r"[a-z]+(?:-[a-z]+)*", section))
+    assert loop.DOCTOR_KINDS <= named, sorted(loop.DOCTOR_KINDS - named)
+    fields = loop.DOCTOR_FIELDS | {"level", "kind", "text", "items", "checked", "verdict", "code"}
+    assert fields <= set(re.findall(r"`(\w+)`", section)), sorted(fields - set(re.findall(r"`(\w+)`", section)))
+
+
+def test_doctor_refuses_an_item_outside_its_declared_kinds(home, monkeypatch):
+    monkeypatch.setattr(loop, "DOCTOR_KINDS", loop.DOCTOR_KINDS - {"empty-home"})
+    with pytest.raises(ValueError, match="empty-home"):
+        loop.doctor_data(__import__("kenloop.career.config", fromlist=["x"]).load(home))
+
+
+def test_an_unreadable_format_stamp_is_not_evaluable(home, capsys):
+    """A .ken-format holding no number was only a stderr warning: doctor exited 0."""
+    basic_topic(home)
+    (home / ".ken-format").write_text("garbage\n")
+    code, items = doctor(home, capsys)
+    assert code == 2 and "format-unreadable" in kinds(items)
+    assert (home / ".ken-format").read_text() == "garbage\n"        # never overwritten
+
+
+def test_a_damaged_demand_file_is_not_evaluable_but_an_absent_one_is_not_damage(home, capsys):
+    """A damaged upskill.json was only a warning, though `jobs gaps` and next's seed rule cannot run."""
+    J.intake(__import__("kenloop.career.config", fromlist=["x"]).load(home), "Acme", "Dev", jd="REST")
+    code, items = doctor(home, capsys)
+    assert "upskill" not in kinds(items)
+    (home / "upskill.json").write_text('{"schema": 2, "buckets": "nope"}')
+    code, items = doctor(home, capsys)
+    assert code == 2 and "upskill" in kinds(items)

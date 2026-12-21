@@ -91,8 +91,9 @@ def test_every_ledger_a_module_names_is_declared():
 
 def test_rule_and_doctor_hooks_are_well_formed():
     from kenloop import loop
+    order = [n for n, _f in loop.ordered_rules()]     # raises on an anchor that is not there
     for name, fn, after in modules.rules():
-        assert callable(fn) and after in {n for n, _f in loop.RULES}, name
+        assert callable(fn) and order.index(after) < order.index(name), name
     for name, check in modules.doctors():
         assert callable(check), name
 

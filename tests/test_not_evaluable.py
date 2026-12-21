@@ -10,7 +10,8 @@ from kenloop.career import jobs as J
 from kenloop.core import learn as L
 from kenloop.core.errors import NotEvaluable
 from kenloop.career import config as CC
-from conftest import run
+
+from conftest import doc_section, run
 
 
 LEX = """name = "web"
@@ -48,7 +49,7 @@ def _upskill_json(home, analyzed, buckets=()):
     data = {"schema": 2, "generated": H.today().isoformat(), "inputs": DM.inputs_digest(cfg),
             "roles_analyzed": analyzed, "roles_unchecked": [], "roles_damaged": [], "quick_wins": [],
             "buckets": list(buckets)}
-    (home / "upskill.json").write_text(DM.dumps(data))
+    H.write_json(home / "upskill.json", data)  # the writer jobs upskill uses
 
 
 LEX_2 = """name = "web"
@@ -260,7 +261,6 @@ def test_jobs_check_with_missing_facts_is_not_evaluable(tmp_path):
 @pytest.mark.parametrize("argv", [("validate",), ("due",), ("jobs", "upskill"),
                                   ("doctor",), ("next",)])
 def test_empty_home_exits_2_and_names_the_cause(home, capsys, argv):
-    capsys.readouterr()
     rc, out = run(home, *argv, capsys=capsys)
     text = out.out + out.err
     assert rc == 2, (argv, text)
@@ -268,7 +268,6 @@ def test_empty_home_exits_2_and_names_the_cause(home, capsys, argv):
 
 
 def test_upskill_on_empty_home_prints_the_denominator_and_writes_nothing(home, capsys):
-    capsys.readouterr()
     rc, out = run(home, "jobs", "upskill", capsys=capsys)
     text = out.out + out.err
     assert rc == 2 and "0 role(s)" in text
@@ -276,24 +275,36 @@ def test_upskill_on_empty_home_prints_the_denominator_and_writes_nothing(home, c
 
 
 def test_gaps_with_no_roles_analysed_is_not_evaluable(home, capsys):
-    _upskill_json(home, 0)
-    capsys.readouterr()
-    rc, out = run(home, "jobs", "gaps", capsys=capsys)
-    assert rc == 2 and "0 role(s)" in out.out + out.err and "NOT EVALUABLE" in out.out + out.err
+    _upskill_json(home, 0, [{"name": "B", "demand": 1.0, "action": "", "items": []}])
+    rc, out = run(home, "jobs", "gaps", "--json", capsys=capsys)
+    d = json.loads(out.out)
+    assert rc == d["code"] == 2 and d["roles"] == 0 and d["buckets"] == [] and d["suggest"] is None
 
 
 def test_gaps_with_roles_and_no_buckets_prints_the_denominator_and_exits_0(home, capsys):
     _upskill_json(home, 3)
-    capsys.readouterr()
-    rc, out = run(home, "jobs", "gaps", capsys=capsys)
-    assert rc == 0 and "0 demand bucket(s) from 3 role(s)" in out.out
+    rc, out = run(home, "jobs", "gaps", "--json", capsys=capsys)
+    d = json.loads(out.out)
+    assert rc == d["code"] == 0 and (d["roles"], d["buckets"]) == (3, [])
+
+
+def test_jobs_gaps_json_fields_are_documented(home, capsys):
+    import re
+    section = doc_section("jobs gaps --json")
+    named = set(re.findall(r"`(\w+)`", section))
+    _upskill_json(home, 2, [{"name": "Web security", "demand": 2.5, "action": "", "items": [
+        {"term": "oauth", "count": 2, "demand": 2.5, "noise": False}]}])
+    rc, out = run(home, "jobs", "gaps", "--json", capsys=capsys)
+    d = json.loads(out.out)
+    keys = set(d) | set(d["buckets"][0]) | set(d["buckets"][0]["items"][0]) | set(d["suggest"])
+    assert keys <= named, f"undocumented: {sorted(keys - named)}"
+    assert d["suggest"]["bucket"] == "Web security" and not d["buckets"][0]["planned"]
 
 
 def test_validate_and_due_with_a_topic_keep_their_denominators(home, capsys):
     assert run(home, "plan", "t1")[0] == 0
-    capsys.readouterr()
-    rc, out = run(home, "due", capsys=capsys)
-    assert rc == 0 and "t1: 0 due" in out.out
+    rc, out = run(home, "due", "--json", capsys=capsys)
+    assert rc == 0 and [(t["topic"], t["due"]) for t in json.loads(out.out)["topics"]] == [("t1", 0)]
     rc, out = run(home, "validate", capsys=capsys)
     assert rc == 0 and "validate: 0 failure(s)" in out.out
 
@@ -390,7 +401,6 @@ def test_validate_reports_a_damaged_log_row(tmp_path, capsys):
 ])
 def test_damaged_log_is_reported_and_exits_2(demo, capsys, argv):
     _damage(demo)
-    capsys.readouterr()
     rc, out = run(demo, *argv, capsys=capsys)
     assert rc == 2, (argv, out)
     assert "damaged log row" in out.err, out.err
@@ -403,15 +413,14 @@ def test_damaged_log_is_reported_and_exits_2(demo, capsys, argv):
     ("cert", "exam-date", "http-fundamentals"),
 ])
 def test_undamaged_log_still_exits_0(demo, capsys, argv):
-    capsys.readouterr()
     rc, out = run(demo, *argv, capsys=capsys)
     assert rc == 0 and "damaged" not in out.err, (argv, out)
 
 
 def test_due_on_a_damaged_log_exits_2_after_its_normal_output(home, capsys):
     _topic_with_a_bad_row(home)
-    code, out = run(home, "due", "t", capsys=capsys)
-    assert code == 2 and "t: " in out.out and "damaged log row" in out.err
+    code, out = run(home, "due", "t", "--json", capsys=capsys)
+    assert code == 2 and json.loads(out.out)["topics"][0]["topic"] == "t" and "damaged log row" in out.err
 
 
 def test_quiz_on_a_damaged_log_exits_2(home, capsys):
@@ -435,7 +444,6 @@ def test_each_row_of_the_exit_2_table_exits_2_with_a_cause(tmp_path, capsys, nam
     h = _mk(tmp_path)
     if setup:
         setup(h)
-    capsys.readouterr()
     rc, out = run(h, *argv, capsys=capsys)
     assert rc == 2 and (out.out + out.err).strip(), (name, out)
 
@@ -445,3 +453,24 @@ def test_each_row_of_the_exit_2_table_exits_2_with_a_cause(tmp_path, capsys, nam
 def test_every_command_on_a_missing_home_exits_2(tmp_path, capsys, argv):
     rc, out = run(tmp_path / "nope", *argv, capsys=capsys)
     assert rc == 2 and "no kenloop home" in out.err
+
+
+# --- an empty job search -----------------------------------------------------------------------------
+
+def test_an_empty_job_search_is_not_evaluable(home, capsys):
+    """Jobs board / rank printed empty tables, exit 0."""
+    for verb in ("board", "rank"):
+        code, out = run(home, "jobs", verb, capsys=capsys)
+        assert code == 2 and "no roles tracked" in out.out
+
+
+
+def test_a_json_view_that_cannot_run_still_prints_one_document(home, capsys):
+    """links, digest and check-claims printed nothing under --json when they stopped; the views that
+    ran printed a document with code 2: a script had to read two shapes."""
+    code = cli.main(["--home", str(home), "jobs", "digest", "--json", "--dry-run"])
+    out = capsys.readouterr()
+    assert code == 2 and json.loads(out.out)["code"] == 2 and json.loads(out.out)["error"]
+    code = cli.main(["--home", str(home), "links", "--from-same", "--json"])
+    out = capsys.readouterr()
+    assert code == 64 and json.loads(out.out) == {"code": 64, "error": json.loads(out.out)["error"]}

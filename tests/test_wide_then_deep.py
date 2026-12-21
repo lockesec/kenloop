@@ -4,7 +4,7 @@ import pytest
 
 from kenloop.core import learn as L
 
-from conftest import run
+from conftest import run, session
 
 
 @pytest.fixture
@@ -29,11 +29,9 @@ def test_going_down_into_a_piece_before_the_overview_is_named(cfg, t, capsys):
 
 def test_session_names_a_piece_in_play_whose_whole_has_no_overview(cfg, t, capsys):
     run(t, "taught", "t", "d:piece")
-    _, got = run(t, "session", "t", capsys=capsys)
-    assert "wide first: no overview recorded for d:whole" in got.out
+    assert session(t, capsys, "t")[1]["in_play"]["wide_first"] == ["d:whole"]
     run(t, "taught", "t", "d:whole", "--overview")
-    _, got = run(t, "session", "t", capsys=capsys)
-    assert "wide first" not in got.out
+    assert session(t, capsys, "t")[1]["in_play"]["wide_first"] == []
 
 
 def test_an_overview_is_a_teach_row_and_replays(cfg, t):

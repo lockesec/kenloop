@@ -10,7 +10,7 @@ from kenloop.career import digest as D
 from kenloop.career import sources as S
 from kenloop.core.errors import NotEvaluable
 
-from conftest import run
+from conftest import doc_section, run
 
 CONFIG = """[ats]
 packs = ["web"]
@@ -148,9 +148,24 @@ def test_config_rejects_a_bad_digest_table(home):
 def test_cli_digest_writes_the_file(home, capsys):
     (home / "config.toml").write_text(CONFIG)
     _board(home, [{"ext_id": "1", "title": "SOC Analyst", "location": "Remote - US"}])
-    code, out = run(home, "jobs", "digest", capsys=capsys)
-    assert code == 0 and "## Apply first (1, 1 new)" in out.out
-    assert (home / "digests" / "2030-03-20.md").is_file()
+    code, out = run(home, "jobs", "digest", "--json", capsys=capsys)
+    d = json.loads(out.out)
+    assert code == d["code"] == 0 and [(r["bucket"], r["new"]) for r in d["rows"]] == [("apply first", True)]
+    assert d["written"].endswith("2030-03-20.md")
+    assert "## Apply first (1, 1 new)" in (home / "digests" / "2030-03-20.md").read_text()
+
+
+def test_digest_json_fields_are_documented(home, capsys):
+    import re
+    section = doc_section("jobs digest --json")
+    named = set(re.findall(r"`(\w+)`", section))
+    (home / "config.toml").write_text(CONFIG)
+    _board(home, [{"ext_id": "1", "title": "SOC Analyst", "location": "Remote - US"}])
+    code, out = run(home, "jobs", "digest", "--dry-run", "--json", capsys=capsys)
+    d = json.loads(out.out)
+    assert d["written"] is None and not (home / "digests" / "2030-03-20.md").exists()
+    keys = set(d) | set(d["rows"][0]) | set(d["report"])
+    assert keys <= named, f"undocumented: {sorted(keys - named)}"
 
 
 # ── Workday ──────────────────────────────────────────────────────────────────────────────────
@@ -225,6 +240,7 @@ def test_iso_day_reads_board_dates_and_refuses_the_rest():
     assert S.iso_day("2030-03-18T09:00:00-04:00") == "2030-03-18"
     assert S.iso_day(1900000000000) == "2030-03-17"
     assert S.iso_day("Posted 3 Days Ago") is None and S.iso_day(True) is None and S.iso_day(None) is None
+    assert S.iso_day("2026-02-30") is None and S.iso_day(float("inf")) is None and S.iso_day(1e20) is None
 
 
 def test_workday_reads_detail_only_for_titles_the_caller_wants(home, monkeypatch):
@@ -449,3 +465,87 @@ def test_years_not_a_number_is_refused(home):
     _years_board(home)
     with pytest.raises(NotEvaluable, match=r"\[profile\] years = 'three' is not a number"):
         D.run(cfg, cfg.digest, today=TODAY, write=False)
+
+
+def test_a_board_unreachable_day_after_day_is_lifted_to_the_top_with_its_streak(dcfg, home):
+    """Found in use 2026-12-06: six Workday boards answered 429 on every digest for five days; each
+    day named them NOT REACHED in the list, and nothing said it was a streak while '1 new' read as a
+    quiet market. A board missed on more than one day is named at the top with the day it was last
+    reached-or-first-missed, and the count; reaching it again clears the streak."""
+    _board(home, [{"ext_id": "1", "title": "SOC Analyst", "location": "Remote - US"}])
+    dcfg.targets.append({"board": "fixture", "org": "gone"})
+    D.run(dcfg, dcfg.digest, today=TODAY, write=True)
+    first = (home / "digests" / "2030-03-20.md").read_text()
+    assert "in a row" not in first                                       # one day is not a streak
+    day3 = TODAY + dt.timedelta(days=2)
+    D.run(dcfg, dcfg.digest, today=day3, write=True)
+    text = (home / "digests" / f"{day3.isoformat()}.md").read_text()
+    head = text.split("Boards:")[0]
+    assert "fixture:gone" in head and "since 2030-03-20" in head and "3 days in a row" in head
+    _board(home, [], org="gone")                                         # reachable again
+    day4 = TODAY + dt.timedelta(days=3)
+    D.run(dcfg, dcfg.digest, today=day4, write=True)
+    assert "in a row" not in (home / "digests" / f"{day4.isoformat()}.md").read_text()
+
+
+def test_a_damaged_streak_file_is_said_not_read_as_no_streak(dcfg, home):
+    _board(home, [{"ext_id": "1", "title": "SOC Analyst", "location": "Remote - US"}])
+    (home / "digests").mkdir()
+    (home / "digests" / "unreached.json").write_text("{nope")
+    _, report, _ = D.run(dcfg, dcfg.digest, today=TODAY, write=True)
+    assert "streaks unknown" in (home / "digests" / "2030-03-20.md").read_text().lower()
+
+
+# --- digest dates, place words, profile years and escaped lines --------------------------------------
+
+def test_near_is_a_word_not_a_substring(cfg):
+    from kenloop.career import digest as D
+    assert D.place({"location": "Lake Forest, IL", "workplace": "onsite"}, ["lake"])[0] is True   # control
+    assert D.place({"location": "Blakeley, MN", "workplace": "onsite"}, ["lake"])[0] is False
+
+
+def test_profile_years_must_be_a_finite_number_of_zero_or_more(cfg):
+    import pytest
+    from kenloop.career import digest as D
+    from kenloop.core.errors import NotEvaluable
+    for bad in ("nan", "inf", -3):
+        cfg.profile = {"years": bad}
+        with pytest.raises(NotEvaluable):
+            D.profile_years(cfg)
+    cfg.profile = {"years": 4}
+    assert D.profile_years(cfg) == 4.0
+
+
+def test_digest_lines_escape_board_text_and_link_only_http():
+    from kenloop.career import digest as D
+    import datetime
+    r = {"title": "Analyst](javascript:alert(1)", "url": "javascript:alert(1)", "org": "Acme | Evil",
+         "where": "remote", "reason": "", "pay": "-", "flag": "", "new": True, "posted": None}
+    line = D._line(r, datetime.date(2030, 1, 1))
+    import re
+    assert not re.search(r"(?<!\\)\]\(", line) and "Acme \\| Evil" in line       # no live link, | escaped
+    assert line.count(" | ") >= 4                     # the table keeps its columns
+
+
+def test_a_tracked_title_in_the_digest_is_escaped():
+    import inspect
+    from kenloop.career import digest as D
+    src = inspect.getsource(D)
+    assert "- {r['org']}: {r['title']}" not in src                         # the one raw site the review found
+
+
+
+def test_a_board_read_in_part_makes_the_digest_not_evaluable(home, capsys, monkeypatch):
+    """A partial board left code 0 while the docs said 2."""
+    (home / "config.toml").write_text(CONFIG)
+    real = S.fetch
+
+    def partial(*a, **k):
+        res = real(*a, **k)
+        res.complete, res.total = False, len(res.postings) + 5
+        return res
+    monkeypatch.setattr(S, "fetch", partial)
+    _board(home, [{"ext_id": "1", "title": "SOC Analyst", "location": "Remote - US"}])
+    code, out = run(home, "jobs", "digest", "--dry-run", "--json", capsys=capsys)
+    d = json.loads(out.out)
+    assert code == d["code"] == 2 and d["report"]["partial"] and "incomplete" in out.err

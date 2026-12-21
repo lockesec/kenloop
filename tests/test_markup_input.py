@@ -8,6 +8,7 @@ import pytest
 from kenloop.career import ats
 from kenloop import cli
 from kenloop.career import facts as F
+
 from conftest import run
 
 
@@ -220,3 +221,48 @@ def test_a_tex_fragment_without_a_preamble_still_reads_whole(tmp_path):
     p = tmp_path / "s.tex"
     p.write_text("\\section*{Skills}\nPython and Splunk\n")
     assert "Python" in ats.resume_text(p) and "Splunk" in ats.resume_text(p)
+
+
+# --- markup that splits a word -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["Dock**er**", "Dock<span></span>er", "Dock<!-- x -->er", "Dock&#101;r",
+                                  "Dock[er](https://x.example)", "Dock*er*", "Dock`er`"])
+def test_markup_splitting_a_word_warns(tmp_path, capsys, text):
+    from kenloop.career import ats
+    p = tmp_path / "r.md"
+    p.write_text(f"Used {text} daily\n")
+    ats.resume_text(p)
+    assert "splits a word" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("text", ["**Docker**", "[Docker](https://x.example)", "`docker`", "snake_case",
+                                  "R&D", "2*3", "<b>Docker</b>"])
+def test_ordinary_markup_does_not_warn(tmp_path, capsys, text):
+    from kenloop.career import ats
+    p = tmp_path / "r.md"
+    p.write_text(f"Used {text} daily\n")
+    ats.resume_text(p)
+    assert "splits a word" not in capsys.readouterr().err
+
+
+# --- latex input stays inside the resume folder; heuristic warnings once -----------------------------
+
+def test_latex_input_outside_the_resume_folder_is_not_inlined(tmp_path):
+    """\\input{../outside} inlined a file from outside the resume's folder."""
+    from kenloop.career import ats
+    (tmp_path / "secret.tex").write_text("TOPSECRET")
+    d = tmp_path / "resumes"
+    d.mkdir()
+    (d / "part.tex").write_text("inside")
+    (d / "r.tex").write_text("\\input{part}\n\\input{../secret}\n\\input{" + str(tmp_path / "secret") + "}\n")
+    text, files = ats.expand_tex(d / "r.tex")
+    assert "inside" in text and "TOPSECRET" not in text and files == [d / "part.tex"]
+
+
+def test_a_heuristic_warning_is_said_once(capsys):
+    from kenloop.career import ats
+    ats._WARNED.discard("warn: probe once")
+    ats._warn("probe once")
+    ats._warn("probe once")
+    assert capsys.readouterr().err.count("probe once") == 1
+

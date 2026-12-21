@@ -6,6 +6,8 @@ from kenloop.core import graph as SG
 from kenloop.core import integrity as I
 from kenloop.core import learn as L
 
+from conftest import at, make_topic, run
+
 
 def _topic(cfg, home, slug, lines):
     L.plan(cfg, slug)
@@ -59,7 +61,8 @@ def test_a_cycle_across_topics_is_a_hard_failure(cfg, home):
 
 def test_a_three_step_chain_that_does_not_close_is_fine(cfg, home):
     _topic(cfg, home, "ml", ["m :: Training :: steps"])
-    _topic(cfg, home, "math", ["a :: Signed numbers :: x :: before:ml/m:training", "a :: Counting :: y :: before:a:signed-numbers"])
+    _topic(cfg, home, "math", ["a :: Signed numbers :: x :: before:ml/m:training",
+                               "a :: Counting :: y :: before:a:signed-numbers"])
     assert not [p for p in I.problems(cfg, "math")[0] if "cycle" in p]
 
 
@@ -74,3 +77,18 @@ def test_a_damaged_other_topic_is_a_warning_and_this_topics_checks_still_run(two
     hard, warn = I.problems(cfg, "mine")
     assert any("cannot be checked: ml is damaged" in w for w in warn)
     assert any("names a concept this syllabus does not have" in p for p in hard)
+
+
+# --- a rename follows another topic's before link ----------------------------------------------------
+
+def test_rename_follows_another_topics_before_link(cfg, home, monkeypatch, capsys):
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    make_topic(cfg, home, "app", ["b :: two :: y :: before:net/a:one"])
+    at(monkeypatch, "2030-01-01")
+    L.record(cfg, "net", "a:one", "ok", quiet=True)
+    (home / "topics" / "net" / "syllabus.md").write_text("## Concepts\n- a :: uno :: x\n")
+    code, _ = run(home, "rename", "net", "a:one", "a:uno", capsys=capsys)
+    assert code == 0
+    assert "before:net/a:uno" in (home / "topics" / "app" / "syllabus.md").read_text()
+    assert L.load_state(cfg, "app")["concepts"]["b:two"]["before"] == "net/a:uno"
+

@@ -1,6 +1,6 @@
 ---
 name: ken-tutor
-description: Tutor a learner through a kenloop topic. The router - it reads `ken session`, picks the mode (place, teach, dialogue, drill, exam, scout) from what the learner asks and how the topic is set, says the mode in one line, and hands over to that mode's skill. Use to "learn", "go over the material", "talk through", "test me", "practice exam" or "start a new topic" with ken.
+description: Tutor a learner through a kenloop topic. The router - it reads `ken session`, picks the mode (place, teach, dialogue, drill, exam, scout, explore) from what the learner asks and how the topic is set, says the mode in one line, and hands over to that mode's skill. Use to "learn", "go over the material", "talk through", "test me", "practice exam" or "start a new topic" with ken.
 modes: []
 ---
 
@@ -16,13 +16,17 @@ out). It prints the topic's settings (intent, depth, chosen start), where the
 learner is on the scale, the tutor's last notes on this topic and on the learner, open questions,
 reached scouts, and what `next` says for this topic. Read all of it before the first turn.
 
+**Then stop and ask.** The first turn is where things stand in two to four lines (what is due, what was
+last open, an exam date that may be stale) and "what do you want to do?". No recall, mode or lesson before
+they answer, unless they already said. With no topic named, run `ken session` alone: say what it shows the same way, ask, and stop there.
+
 **Open with what is due, but only a few.** A concept taught last time is due for its first cold
 recall the next day (`ken taught` schedules it), so `ken due <topic>` is the opener whatever mode
 follows: ask each one cold, as "explain X back to me", no hints and no material on screen. Record it
 as a plain answer (`ken-climb`, Record), never as a graded dialogue: this cold explain-back is the
 credit, and a dialogue never moves credit.
 
-- **Cap the opener at 3-4 recalls**, weakest and most overdue first. Call it a warm-up, not drill
+- **Cap the opener at 3-4 recalls**: `ken due <topic> --warmup` picks them, most likely forgotten first. Call it a warm-up, not drill
   (drill is the mode a learner asks for with "quiz me").
 - **Fold the rest into the lesson:** ask a due recall just before the part of the lesson that builds
   on it, as its on-ramp (embeddings before text analysis). It is still a cold recall: ask it before
@@ -57,6 +61,7 @@ it. What you could not read goes under "From memory, not checked", and you say s
 | "quiz me", "drill", "what's due" | drill | `ken-drill` |
 | "practice exam", "am I ready", "just pass it" | exam | `ken-exam` |
 | "find the branches ahead", "scout this topic" | scout | `ken-scout` |
+| "pick apart this paper", "rabbit hole", "just curious" | explore (never graded) | `ken-explore` |
 | "let's do black holes next", "pivot to X", "back to auto" | (any) | `ken focus X` / `ken focus auto`, then the mode for X |
 
 2. **Then the session's `mode:` line.** `ken session` prints each idea in play with its pyramid
@@ -88,6 +93,13 @@ switch. Branch decisions happen inside any mode: see `ken-branch`.
   confirm it. Never sweep topics for overlaps: every concept rests on others, a full map is impossible,
   and an unlinked line loses little (your first question on it is the evidence). `ken lens` shows what
   the links found so far, never a complete map.
+- **Bridges from curiosity.** Before teaching a concept, run `ken explore bridges <topic>`: a live
+  bridge links one of the learner's own curiosity conversations to it. Use at most one per concept per
+  session, only once the concept's core explanation has landed (never inside it, never on a concept
+  they are still missing), and as a question, not a remark: "in the paper you picked apart last
+  month you saw a logistic curve; where is it the same as this, and where does the comparison break?" Then score the bridge,
+  never the learner: `ken explore used <bid> unused|landed|extended`. In a printout a bridge is a
+  short boxed note after its section, under the same rules (`--where printout`).
 - Write what you learn about HOW this learner learns with `ken note <topic> "..."` (or
   `ken note --learner "..."` for something true across topics): an analogy that landed or failed,
   a framing that worked, what to lead with next time. Notes are never evidence. When a learner note

@@ -59,7 +59,8 @@ def settings(cfg, slug, intent=None, depth=None, clear=(), keep_studying=None, l
           + (f"; complete (exam passed {L.get_key(conf, 'complete')})" if L.get_key(conf, "complete") else "")
           + ((", still studied (--keep-studying on)" if conf.get("keep_studying") is True
               else ", off the schedule (`--keep-studying on` keeps it)") if L.get_key(conf, "complete") else "")
-          + (f"; deadline {L.get_key(conf, 'deadline')}" if L.get_key(conf, "deadline") and not L.get_key(conf, "complete") else ""))
+          + (f"; deadline {L.get_key(conf, 'deadline')}"
+             if L.get_key(conf, "deadline") and not L.get_key(conf, "complete") else ""))
     from . import onramp as O
     for k in L.CHOICES:
         eff = [{**c, k: O.concept_setting(cfg, slug, c, k)} for c in cons.values()]

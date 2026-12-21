@@ -7,7 +7,7 @@ from kenloop.core import learn as L
 from kenloop.core import onramp as O
 from kenloop.core.errors import UsageError
 
-from conftest import run, rows
+from conftest import make_topic, rows, run, session
 
 SYL = """# T
 
@@ -82,24 +82,24 @@ def test_session_shows_what_a_tutor_needs_to_pick_a_mode(t, home, capsys):
     run(home, "settings", "t", "--intent", "understand", "--depth", "mechanism")
     run(home, "place", "t", "--start", "0")
     run(home, "note", "t", "lead with security analogies")
-    capsys.readouterr()
-    assert run(home, "session", "t")[0] == 0
-    out = capsys.readouterr().out
-    assert "intent: understand (1 concept(s) differ, by line or rung); depth: mechanism" in out
-    assert "mode: teach, workloads:embeddings at height 0 (new), depth mechanism, intent understand" in out
-    assert "start 0 (by choice)" in out and "lead with security analogies" in out
-    assert "next here:" in out and "ken taught t CONCEPT" in out and "ken ken" not in out
+    code, d = session(home, capsys, "t")
+    assert code == 0
+    assert (d["intent"], d["intent_differs"], d["depth"]) == ("understand", 1, "mechanism")
+    m = d["in_play"]["mode"]
+    assert (m["name"], m["concept"], m["height"], m["label"], m["depth"], m["intent"]) == \
+        ("teach", "workloads:embeddings", 0, "new", "mechanism", "understand")
+    assert d["scale"]["start"] == 0 and d["scale"]["chosen"]
+    assert d["tutor_notes"][-1].endswith("lead with security analogies")
+    assert d["next"]["argv"][0] == "ken" and d["next"]["argv"][1] != "ken"
 
 
 def test_every_learner_note_shows_but_only_the_last_topic_notes(t, home, capsys):
     for i in range(5):
         run(home, "note", "t", f"topic note {i}")
         run(home, "note", "--learner", f"learner fact {i}")
-    capsys.readouterr()
-    run(home, "session", "t")
-    out = capsys.readouterr().out
-    assert "learner fact 0" in out and "learner fact 4" in out
-    assert "topic note 0" not in out and "topic note 4" in out
+    d = session(home, capsys, "t")[1]
+    assert [x.split(": ", 1)[1] for x in d["learner_notes"]] == [f"learner fact {i}" for i in range(5)]
+    assert [x.split(": ", 1)[1] for x in d["tutor_notes"]] == [f"topic note {i}" for i in (2, 3, 4)]
 
 
 def test_a_teaching_day_reads_as_teaching_not_recall(t, home, capsys):
@@ -172,3 +172,23 @@ def test_a_curiosity_topic_set_to_understand_never_warns(t, home, capsys):
     capsys.readouterr()
     SS.session(t, "k")
     assert "exam readiness" not in capsys.readouterr().out
+
+
+# --- the record refuses mode teach -------------------------------------------------------------------
+
+def test_record_refuses_mode_teach(cfg, home):
+    import pytest
+    from kenloop.core.errors import UsageError
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    with pytest.raises(UsageError, match="taught"):
+        L.record(cfg, "net", "a:one", "ok", mode="teach", quiet=True)
+
+
+
+def test_session_json_says_a_lost_log_instead_of_reading_as_nothing_recorded(cfg, home, capsys):
+    """With log.jsonl deleted, session said code 0 and 'nothing recorded yet' while mastery exited 3."""
+    make_topic(cfg, home, "z", ["d :: a :: x"])
+    L.record(cfg, "z", "d:a", "ok", quiet=True)
+    (home / "topics" / "z" / "log.jsonl").unlink()
+    code, d = session(home, capsys, "z")
+    assert code == d["code"] == 3 and d["log"]["drift"] == ["d:a"]

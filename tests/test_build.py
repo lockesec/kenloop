@@ -14,6 +14,7 @@ from kenloop.career import build as B
 from kenloop.career import jobs as J
 from kenloop.core.errors import FINDINGS, NOT_EVALUABLE, OK, NotEvaluable, Refused, UsageError
 
+
 TEX = r"""\documentclass{article}
 \begin{document}
 \begin{itemize}
@@ -324,3 +325,39 @@ def test_a_score_the_posting_moved_under_is_a_build_finding(cfg, home, capsys):
     out = capsys.readouterr().out
     assert "FINDING RESCORE: the stored posting text is not the text scored" in out
     assert "build FINDINGS" in out
+
+
+# --- build refuses a non-tex cover and an unreadable pdf ---------------------------------------------
+
+def test_build_refuses_a_cover_that_is_not_tex(cfg, home):
+    import pytest
+    from kenloop.career import build as B
+    from kenloop.core.errors import UsageError
+    (home / "resumes").mkdir(exist_ok=True)
+    (home / "resumes" / "r.tex").write_text("x")
+    (home / "resumes" / "c.md").write_text("x")
+    with pytest.raises(UsageError, match="not a .tex"):
+        B.sources(cfg, "s", {"resume": "resumes/r.tex"}, cover="resumes/c.md")
+
+
+def test_build_does_not_check_a_pdf_its_tools_could_not_read(cfg, home, capsys):
+    """A failed pdfinfo/pdftotext read as '? page(s), nothing wrong'."""
+    import subprocess
+    from kenloop.career import build as B
+    from kenloop.career import roles as R
+    (home / "resumes").mkdir(exist_ok=True)
+    (home / "resumes" / "resume-x.tex").write_text("\\\\item one\n")
+    slug = "acme-analyst"
+    R.save(cfg, slug, {"company": "Acme", "role": "Analyst", "status": "scored", "resume": "resumes/resume-x.tex"}) \
+        if hasattr(R, "save") else None
+
+    def fake_run(argv):
+        if "compile" in argv:
+            out = argv[argv.index("--outdir") + 1]
+            open(f"{out}/resume-x.pdf", "wb").write(b"%PDF")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 1, "", "Syntax Error: Couldn't read xref table")
+    B.build(cfg, slug, outdir="out", run=fake_run, tool=lambda n: "/fake/" + n)
+    out = capsys.readouterr().out
+    assert "NOT checked" in out and "xref" in out
+

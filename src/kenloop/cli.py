@@ -17,6 +17,7 @@ from . import __version__
 from .core import args as A
 from .core import home as H
 from .core import ledger as LG
+from .core import text as TX
 from .core.errors import (
     NOT_EVALUABLE,
     OK,
@@ -128,13 +129,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init", help="create the data directory")
     dr = sub.add_parser("doctor", help="check study and the sidecars: 0 clean, 1 findings, 2 not evaluable, 3 drift")
     dr.add_argument("--fix", action="store_true", help="add the .gitattributes lines a declared ledger is missing")
+    dr.add_argument("--study", action="store_true", help="only the study record: roles, resumes and facts.md are not looked at")
+    dr.add_argument("--json", action="store_true", help="print the same report as JSON, for scripts and assistants")
     nx = sub.add_parser("next", help="the single most useful thing to do now")
     nx.add_argument("lane", nargs="?", choices=("career", "interest"),
                     help="career: what may feed facts.md (certs included); interest: studied for its own sake")
     nx.add_argument("--topic", help="only this topic: what to do next inside a study session")
     nx.add_argument("--all", action="store_true", help="print every rule's evaluation")
     nx.add_argument("--candidates", action="store_true", help="also print up to two other things that are ripe")
-    nx.add_argument("--json", action="store_true", help="print the chosen action and every rule's evaluation as JSON, for scripts")
+    nx.add_argument("--json", action="store_true",
+                    help="print the chosen action and every rule's evaluation as JSON, for scripts")
 
 
     from . import modules
@@ -151,9 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def dispatch(ns) -> int:
-    from . import loop
     from .career import ats as _ats
-    from .career import config as CC
     _ats._WARNED.clear()                     # a warning is said once per command, not once per process
     LG._NEWER_SAID.clear()
     home, how = H.resolve_home(ns.home)
@@ -181,31 +183,61 @@ def _dispatch(ns, home, how) -> int:
         lane, topic, label = FO.resolve(cfg, ns.lane, ns.topic)
         return loop.next_action(cfg, ns.all, ns.json, lane, topic, focus_label=label, candidates=ns.candidates)
     if ns.cmd == "doctor":
-        return loop.doctor(cfg, fix=ns.fix)
+        return loop.doctor(cfg, fix=ns.fix, as_json=ns.json, study=ns.study)
     if getattr(ns, "run", None):             # a verb a module registered (kenloop/modules.py)
         return ns.run(cfg, ns)
     v = getattr(ns, "verb", ns.cmd)
     raise UsageError(f"unknown command {ns.cmd}" + (f" {v}" if v != ns.cmd else ""))
 
 
+def _refuse_unsafe_args(ns) -> None:
+    """Every text value on the command line passes the fence ken-mcp keeps: no terminal control, no
+    bidirectional override and no line break, so nothing stored reads differently on screen from what
+    it holds, and no value can print as a line of ken's own."""
+    for name, value in vars(ns).items():
+        for v in value if isinstance(value, (list, tuple)) else (value,):
+            TX.refuse_unsafe(v, name.replace("_", "-"), UsageError)
+            H.one_line(v, name.replace("_", "-"))
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):      # a legacy console must not crash after a write
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = TX.TerminalStream(out), TX.TerminalStream(err)   # stored text cannot drive the screen
+    try:
+        return _main(argv)
+    finally:
+        sys.stdout, sys.stderr = out, err
+
+
+def _main(argv) -> int:
+    ns = None
     try:
         ns = build_parser().parse_args(argv)
+        _refuse_unsafe_args(ns)
         return dispatch(ns)
     except KenloopError as e:
-        print(f"{H.PROG}: {e}", file=sys.stderr)
-        return e.code
+        return _failed(ns, e.code, f"{H.PROG}: {e}", str(e))
     except UnicodeDecodeError as e:   # a read, not a write: a file or a fetched page
-        print(f"{H.PROG}: text read that is not valid UTF-8, result NOT EVALUABLE: {e}", file=sys.stderr)
-        return NOT_EVALUABLE
+        return _failed(ns, NOT_EVALUABLE, f"{H.PROG}: text read that is not valid UTF-8, result NOT EVALUABLE: {e}",
+                       f"text read that is not valid UTF-8: {e}")
     except UnicodeError as e:         # a lone surrogate or invalid byte in an argument or a posting
-        print(f"{H.PROG}: text that cannot be written as UTF-8, result NOT EVALUABLE: {e}", file=sys.stderr)
-        return NOT_EVALUABLE
+        return _failed(ns, NOT_EVALUABLE, f"{H.PROG}: text that cannot be written as UTF-8, result NOT EVALUABLE: {e}",
+                       f"text that cannot be written as UTF-8: {e}")
     except SystemExit as e:           # --help / --version
         return e.code if isinstance(e.code, int) else (OK if e.code is None else USAGE)
     except Exception as e:            # never let a crash read as exit 1 ("findings")
-        print(f"{H.PROG}: internal error, result NOT EVALUABLE: {type(e).__name__}: {e}", file=sys.stderr)
-        return NOT_EVALUABLE
+        return _failed(ns, NOT_EVALUABLE, f"{H.PROG}: internal error, result NOT EVALUABLE: {type(e).__name__}: {e}",
+                       f"internal error: {type(e).__name__}: {e}")
+
+
+def _failed(ns, code: int, line: str, why: str) -> int:
+    """A command that stopped: the reason on stderr, and under --json, when the command had printed
+    nothing yet, the one document stdout always holds: ``{"code", "error"}`` (a script reads the
+    same shape whether the view ran or could not)."""
+    print(line, file=sys.stderr)
+    if getattr(ns, "json", False) and not getattr(sys.stdout, "wrote", True):
+        H.print_json({"code": code, "error": why})
+    return code

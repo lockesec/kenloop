@@ -1,8 +1,7 @@
 """ken notes: every note a topic collected, listed and rendered to one page; close keeps it current."""
-from kenloop import notes as N
 from kenloop.core import learn as L
 
-from conftest import run
+from conftest import make_topic, run
 
 
 def _topic(cfg, home):
@@ -50,3 +49,12 @@ def test_no_topics_reads_as_none_not_an_error(home, capsys):
     capsys.readouterr()
     assert run(home, "notes")[0] == 0
     assert "0 note(s) in 0 topic(s)" in capsys.readouterr().out
+
+
+# --- a note with a topic and learner is refused ------------------------------------------------------
+
+def test_note_with_a_topic_and_learner_is_refused(cfg, home, capsys):
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    code, out = run(home, "note", "net", "hello", "--learner", capsys=capsys)
+    assert code == 64 and "no topic" in out.err
+

@@ -52,7 +52,8 @@ def test_docs_do_not_overclaim():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
     text = "\n".join((root / p).read_text(encoding="utf-8") for p in
-                    ("docs/trust-rules.md", "README.md", "CHANGELOG.md", "docs/commands.md"))
+                    ("docs/trust-rules.md", "docs/text-reading.md", "docs/jobs.md", "README.md", "CHANGELOG.md",
+                     "docs/commands.md"))
     for stale in ("every mixed-script", "minus as many letters", "no table of look-alikes",
                   "a word with an ASCII letter and any other non-ASCII"):
         assert stale not in text, stale
@@ -69,7 +70,7 @@ def test_docs_say_exactly_which_commands_exit_2_on_absence():
 
 
 def test_accent_rule_and_remedy_are_stated_where_the_overclaim_was():
-    for p in ("docs/trust-rules.md", "docs/commands.md"):
+    for p in ("docs/text-reading.md", "docs/commands.md"):
         text = (ROOT / p).read_text(encoding="utf-8")
         assert "four or more letters" in text and "retype" in text and "accent" in text, p
     assert "ordinary\n  non-English words, and anything the look-alike" not in \
@@ -82,7 +83,7 @@ def test_docs_say_which_resumes_doctor_scans():
 
 
 def test_docs_keep_calling_the_table_a_short_list():
-    text = (ROOT / "docs" / "trust-rules.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "text-reading.md").read_text(encoding="utf-8")
     assert "a list, not a complete Unicode confusables set" in text
 
 
@@ -129,7 +130,7 @@ def test_docs_state_the_rule():
 
 def test_docs_state_what_is_matched_and_which_rows_exit_2():
     cmds = (ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
-    trust = (ROOT / "docs" / "trust-rules.md").read_text(encoding="utf-8")
+    trust = (ROOT / "docs" / "text-reading.md").read_text(encoding="utf-8")
     for phrase in ("is stale", "role directory without `meta.json`", "not a regular file", "states no lexicon term",
                    "1 to 64 characters", "`reconcile --board` needs"):
         assert phrase in cmds, phrase

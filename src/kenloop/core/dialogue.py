@@ -59,6 +59,8 @@ def talk(cfg, slug, concept=None, protocol=False) -> int:
         if line.startswith("rung ") and " of q" in line:     # ladders: advice covers pieces, before and the scale
             print(f"  ladder: {line}")
     from . import branches as B                    # plugged-in offers (e.g. scouting) ride along to the conversation
+    if bad := B.offers_damaged(cfg):
+        print(f"  predicted branches: NOT EVALUABLE in full, {len(bad)} unreadable line(s) (first: {bad[0]})")
     for x in B.provider_offers(cfg, slug, reached_only=False):
         if x["concept"] == cid:
             print(f"  predicted branch {x['source']}: {x['gap']}  -- offer it when the gap shows; "

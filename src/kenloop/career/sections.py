@@ -60,7 +60,8 @@ LEGAL_CUES = (
     r"(?:applicant |candidate )?privacy.*|e verify.*|pay equity.*|other notices|legal notices?|fair chance.*",
 )
 LOGISTICS_CUES = (
-    r"how to apply|location|work location|travel(?: requirements)?|hiring process|interview process|what to expect|next steps|referral instructions|referrals?",
+    r"how to apply|location|work location|travel(?: requirements)?|hiring process|interview process|what to expect|"
+    r"next steps|referral instructions|referrals?",
 )
 _KINDS = [(k, re.compile("|".join(f"(?:{c})" for c in cues)))
           for k, cues in (("preferred", PREFERRED_CUES), ("required", REQUIRED_CUES),

@@ -1,0 +1,31 @@
+{
+ "concepts": {
+  "linux:permissions": {
+   "name": "permissions",
+   "domain": "linux",
+   "desc": "who may read, write and run a file",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "",
+   "attempts": 1,
+   "correct": 1,
+   "partials": 0,
+   "streak": 1,
+   "guesses": 0,
+   "hints": 0,
+   "last_seen": "2030-01-13",
+   "correct_days": [
+    "2030-01-13"
+   ],
+   "stability": 2.3065,
+   "difficulty": 2.1181,
+   "interval": 2,
+   "due": "2030-01-15"
+  }
+ }
+}

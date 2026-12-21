@@ -54,8 +54,8 @@ def test_the_loop(demo, capsys, monkeypatch):
     assert [q["term"] for q in up["quick_wins"]] == ["cdn", "sql"]
 
     # 5-6. the seam into study
-    code, out = cl(h, capsys, "jobs", "gaps")
-    assert 'suggest: ken plan web-security --from-gap "Web security"' in out
+    code, out = cl(h, capsys, "jobs", "gaps", "--json")
+    assert json.loads(out)["suggest"]["argv"] == ["ken", "plan", "web-security", "--from-gap", "Web security"]
     cl(h, capsys, "plan", "web-security", "--from-gap", "Web security")
     syl = (h / "topics" / "web-security" / "syllabus.md").read_text()
     cl(h, capsys, "plan", "web-security", "--from-gap", "Web security")
@@ -79,8 +79,8 @@ def test_the_loop(demo, capsys, monkeypatch):
     out = cl(h, capsys, "jobs", "graduate", "http-fundamentals")[1]
     assert "Ready for facts.md (1)" in out and "semantics:status-codes" in out
     assert "drilled solo" not in out and "not retained" not in out    # crammed rows never lit the badge
-    out = cl(h, capsys, "mastery", "http-fundamentals")[1]
-    assert "transport:keep-alive" in out and "2 same-day repeat(s): counted, no credit" in out
+    out = cl(h, capsys, "mastery", "http-fundamentals", "--json")[1]
+    assert {c["concept"]: c["same_day_repeats"] for c in json.loads(out)["concepts"]}["transport:keep-alive"] == 2
 
     # 9. the claims gate
     code, out = cl(h, capsys, "jobs", "check-claims", "resumes/draft-example-folio.md")

@@ -125,8 +125,9 @@ def test_a_broken_piece_makes_its_whole_suspect_until_answered_again(home, capsy
     t = G.build(cfg, "net")
     assert t.nodes["net:tcp"].suspect and t.nodes["net:tcp"].badge == "mastered"
     assert "net:tcp" in [cid for cid, _c in L.due_list(cfg, "net")]
-    code, out = run(home, "due", "net", capsys=capsys)
-    assert "suspect: its piece net:handshake was answered wrong on 2030-03-05" in out.out
+    rows = L.due_data(cfg, "net")["topics"][0]["rows"]
+    assert next(r for r in rows if r["concept"] == "net:tcp")["suspect"] == {"piece": "net:handshake",
+                                                                           "date": "2030-03-05"}
     assert "net:tcp" in L.graduation_evidence(cfg, "net")["suspect"]
     assert run(home, "rebuild", "net", "--check", capsys=capsys)[0] == 0       # no stored state moved
     # answering the piece right clears it; so does getting the whole right again
@@ -139,3 +140,20 @@ def test_a_miss_before_the_wholes_last_correct_is_not_suspect(home, capsys, monk
     _answer(home, capsys, monkeypatch, "2030-03-01", ("net:handshake", "miss"))
     _answer(home, capsys, monkeypatch, "2030-03-02", ("net:tcp", "ok"))
     assert L.suspects(_cfg(home), "net") == {}
+
+
+# --- a taught concept above the start no longer waits ------------------------------------------------
+
+def test_a_taught_concept_above_the_start_no_longer_waits_to_be_taught(cfg, home):
+    """Graph.waits said 'taught first' for a concept above the start that WAS taught (no note)."""
+    from kenloop.core import graph as G
+    L.plan(cfg, "t")
+    (home / "topics" / "t" / "syllabus.md").write_text(
+        "## Path\n\n0. **ground** - g\n1. **one** - o\n2. **two** - t\n\n## Concepts\n- two :: Deep :: d\n")
+    L.sync(cfg, "t", quiet=True)
+    assert run(home, "place", "t", "--start", "0")[0] == 0
+    assert any("taught first" in w for w in G.waits(G.build(cfg, "t"), G.build(cfg, "t").nodes["two:deep"]))
+    L.taught(cfg, "t", "two:deep", quiet=True)
+    t = G.build(cfg, "t")
+    assert not any("taught first" in w for w in G.waits(t, t.nodes["two:deep"]))
+

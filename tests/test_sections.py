@@ -1,5 +1,9 @@
 """Required vs preferred, years of experience, and requirement lines no pack read."""
+import pytest as _pytest
+
 from kenloop.career import ats, sections
+from kenloop.career import config as CC
+from kenloop.career import sections as _S
 
 POSTING = """Platform Engineer
 
@@ -151,10 +155,6 @@ def test_time_zones_and_board_tags_are_not_skills(cfg):
 
 # --- cue-led requirement lines, and heading gaps ---------------------------------
 
-import pytest as _pytest
-
-from kenloop.career import sections as _S
-from kenloop.career import config as CC
 
 
 @_pytest.mark.parametrize("line", ["EXPERIENCE WITH KAFKA AND HELM IN PRODUCTION",

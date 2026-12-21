@@ -7,7 +7,7 @@ from kenloop import journal as J
 from kenloop.core import learn as L
 from kenloop.core.errors import NotEvaluable, UsageError
 
-from conftest import run
+from conftest import at, make_topic, run
 
 
 @pytest.fixture
@@ -141,3 +141,50 @@ def test_the_help_says_each_count_is_how_many(home, capsys):
         run(home, "close", "--help")
     out = capsys.readouterr().out
     assert "--why N" in out and "how many why/what-if questions" in out
+
+
+# --- a close where nothing happened ------------------------------------------------------------------
+
+def test_closing_a_session_where_nothing_happened_is_refused(cfg, home, capsys):
+    """Close on a topic with no activity recorded a phantom session."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    code, out = run(home, "close", "t", capsys=capsys)
+    assert code == 64 and "nothing happened in t today" in out.err
+
+
+# --- a damaged journal line is named; a second empty close is refused --------------------------------
+
+def test_sessions_names_a_damaged_journal_line(cfg, home, monkeypatch, capsys):
+    """`ken sessions` read past a damaged sessions.jsonl line; its totals then left it out unsaid."""
+    make_topic(cfg, home, "j", ["a :: Alpha :: x"])
+    assert run(home, "close", "j", "--three", "one", "--minutes", "20")[0] == 0
+    with (home / "sessions.jsonl").open("a") as f:
+        f.write("{not json\n")
+    code, out = run(home, "sessions", capsys=capsys)
+    assert code == 2 and "NOT EVALUABLE row: sessions.jsonl" in out.out
+
+
+def test_a_second_empty_close_the_same_day_is_refused(cfg, home, monkeypatch):
+    """Closing twice with nothing to say wrote two empty journal rows for one sitting."""
+    from kenloop import journal as J
+    make_topic(cfg, home, "net", ["a :: subnetting :: cidr"])
+    at(monkeypatch, "2030-01-01")
+    L.record(cfg, "net", "a:subnetting", "ok", quiet=True)
+    assert run(home, "close", "net")[0] == 0
+    n = len(J.rows(cfg, "net"))
+    assert run(home, "close", "net")[0] == 64
+    assert len(J.rows(cfg, "net")) == n
+    assert run(home, "close", "net", "--three", "one", "--three", "two", "--three", "three")[0] == 0   # content still goes in
+    assert len(J.rows(cfg, "net")) == n + 1
+
+
+
+def test_a_close_refused_for_its_fuzzy_line_writes_no_row(cfg, home):
+    """--fuzzy with a line break wrote the row, said 'session closed', then exited 64; a retry doubled it."""
+    from kenloop import journal as J
+    from kenloop.core.errors import UsageError
+    make_topic(cfg, home, "net", ["a :: subnetting :: cidr"])
+    L.record(cfg, "net", "a:subnetting", "ok", quiet=True)
+    with pytest.raises(UsageError):
+        J.close(cfg, "net", fuzzy="a\nb")
+    assert J.rows(cfg, "net") == []

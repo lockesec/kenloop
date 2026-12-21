@@ -241,9 +241,13 @@ def test_calibration_ignores_assisted_rows(cfg, topic, capsys, monkeypatch):
         rec(cfg, "d:c0", confidence="low", lookup=True)
     assert L.calibration(cfg, "t") == 2                  # nothing unaided to judge
     assert "UNDERCONFIDENT" not in capsys.readouterr().out
-    for d in range(5):                                   # five first looks: the verdict needs five answers
-        monkeypatch.setenv("KENLOOP_TODAY", f"2030-04-0{d + 1}")
+    for d in range(16):                                  # 5/5 could still be a rate under 80%; 16/16 could not
+        monkeypatch.setenv("KENLOOP_TODAY", f"2030-04-{d + 1:02}")
         rec(cfg, "d:c1", confidence="low")
+        if d in (4, 14):
+            L.calibration(cfg, "t")
+            out = capsys.readouterr().out
+            assert "UNDERCONFIDENT" not in out and "which includes 80%" in out
     L.calibration(cfg, "t")
     assert "UNDERCONFIDENT" in capsys.readouterr().out   # negative control: genuine case fires
 
@@ -278,3 +282,27 @@ def test_assisted_and_massed_rows_never_reach_by_conf(cfg, topic, monkeypatch):
     monkeypatch.setenv("KENLOOP_TODAY", "2030-03-24")
     rec(cfg, "d:c0", confidence="high")                                    # control
     assert con(cfg, "d:c0")["by_conf"] == {"high": {"attempts": 1, "correct": 1}}
+
+
+# --- the scope marker --------------------------------------------------------------------------------
+
+def test_a_scope_with_a_space_after_the_colon_is_read():
+    text = "## Concepts\n- d :: a :: scope: depth\n- d :: b :: scope:  Exam \n"
+    assert [c["scope"] for c in L.parse_syllabus(text)] == ["depth", "exam"]
+
+
+def test_an_unknown_scope_is_still_refused():
+    with pytest.raises(UsageError):
+        L.parse_syllabus("## Concepts\n- d :: a :: scope: bogus\n")
+
+
+
+def test_a_typed_note_with_a_control_character_is_asked_again(cfg, topic, home):
+    """The command line refuses terminal control and bidi characters; a note typed in the
+    interactive quiz went to the same log unchecked."""
+    L.bank(cfg, "t", "d:c1", "Say it", "it", "r", qtype="applied")
+    out = io.StringIO()
+    script = "nope\nh\nm\nbad\x1b]0;x\x07\nfine note\n\n"
+    L.quiz_interactive(cfg, "t", n=1, concept="d:c1", inp=io.StringIO(script), out=out)
+    got = rows(home, "t")
+    assert got[0]["note"] == "fine note" and "type it again" in out.getvalue()

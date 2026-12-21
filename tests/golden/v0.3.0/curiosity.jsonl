@@ -1,0 +1,5 @@
+{"date": "2030-01-13", "op": "entry", "id": 1, "title": "How a router learns a route", "kind": "paper", "sources": ["doi:10.0000/example"], "explored": "how routes spread", "questions": ["what stops a loop?"], "holes": ["read the metric as distance"], "adjusted": "", "file": ""}
+{"date": "2030-01-13", "op": "stuck", "id": 1, "text": "a route is a rumour with a cost"}
+{"date": "2030-01-13", "op": "pair", "pid": 1, "a": "alpha/net:addresses", "b": "alpha/net:dns", "bridged": "alpha/net:addresses"}
+{"date": "2030-01-13", "op": "bridge", "bid": 1, "id": 1, "end": "beta/wire:spoofing", "mapping": "both rest on trusting what a neighbour says", "distance": "near", "by": "tutor"}
+{"date": "2030-01-13", "op": "used", "bid": 1, "outcome": "landed", "where": "session", "note": ""}

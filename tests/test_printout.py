@@ -4,7 +4,7 @@ import pytest
 from kenloop import printout as P
 from kenloop.core import learn as L
 
-from conftest import run
+from conftest import make_topic, run
 
 
 @pytest.fixture
@@ -237,7 +237,6 @@ def test_a_second_sitting_gets_its_own_printout_filled_from_its_own_close(t, hom
     assert "| close | three from memory, fuzzy point, felt |" in second   # its close is not recorded yet
     assert "first fuzzy" not in second
     run(home, "close", "t", "--three", "beta", "--fuzzy", "second fuzzy", "--idea", "d:beta")
-    capsys.readouterr()
     run(home, "print", "t", "--scaffold", "session", "--subject", "genai", capsys=capsys)
     second = (d / "session-2030-03-20-genai.md").read_text()
     assert "| ideas | Beta |" in second and "three: beta" in second and "second fuzzy" in second
@@ -253,3 +252,64 @@ def test_a_second_sitting_gets_its_own_printout_filled_from_its_own_close(t, hom
                                   ["--scaffold", "session", "--all"]])
 def test_subject_and_all_are_refused_where_they_mean_nothing(t, home, argv):
     assert run(home, "print", "t", *argv)[0] == 64
+
+
+def test_a_sitting_whose_morning_closed_without_a_printout_takes_its_own_close(t, home, capsys):
+    """Found in use 2026-12-05: the morning sitting paused after the warm-up and closed with no
+    printout; the afternoon's printout, the first of the day, filled its close and opener from the
+    MORNING close and counted both sittings' ideas. A printout takes the latest close of the day
+    that no other printout has used, and a close that is not the day's first reads as a later
+    sitting (ideas from its own close)."""
+    (home / "topics" / "t" / "syllabus.md").write_text("# T\n\n## Concepts\n- d :: Alpha :: a\n- d :: Beta :: b\n")
+    run(home, "sync", "t")
+    run(home, "taught", "t", "d:alpha")
+    run(home, "close", "t", "--three", "alpha", "--fuzzy", "morning fuzzy", "--idea", "d:alpha")
+    run(home, "taught", "t", "d:beta")
+    run(home, "close", "t", "--three", "beta", "--fuzzy", "afternoon fuzzy", "--idea", "d:beta")
+    assert run(home, "print", "t", "--scaffold", "session", "--subject", "afternoon")[0] == 0
+    md = (home / "topics" / "t" / "print" / "session-2030-03-20-afternoon.md").read_text()
+    assert "afternoon fuzzy" in md and "morning fuzzy" not in md
+    assert "| ideas | Beta |" in md and "Alpha" not in md
+
+
+# --- printing: failed pdf renders, crlf, links and the session scaffold ------------------------------
+
+def test_a_failed_pdf_render_is_tried_again_not_called_unchanged(cfg, home, monkeypatch, capsys):
+    """A failing browser left the old PDF; the next run said 'unchanged, left alone'."""
+    import os
+    import subprocess
+    from kenloop import printout as P
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    d = home / "topics" / "t" / "print"
+    d.mkdir(parents=True)
+    (d / "s.md").write_text("# One\n\nfirst\n")
+    (d / "s.pdf").write_bytes(b"%PDF old")
+    os.utime(d / "s.pdf", (1, 1))                                       # an old render
+    monkeypatch.setattr(P.shutil, "which", lambda name: "/fake/" + name)
+
+    def broken(argv, **kw):
+        raise subprocess.CalledProcessError(1, argv, stderr=b"chrome: cannot open display")
+    monkeypatch.setattr(P.subprocess, "run", broken)
+    code, out = run(home, "print", "t", "--pdf", capsys=capsys)
+    assert code == 2 and "cannot open display" in out.out and "out of date" in out.out
+    code, out = run(home, "print", "t", "--pdf", capsys=capsys)        # the page is unchanged, the PDF is not
+    assert code == 2 and "unchanged" not in out.out
+
+
+def test_printout_renders_crlf_inline_code_comments_and_refuses_host_relative_links():
+    from kenloop import printout as P
+    assert P.page("# T\r\n\r\n- a\r\n- b\r\n") == P.page("# T\n\n- a\n- b\n")
+    assert "&lt;!-- kept --&gt;" in P.render("use `<!-- kept -->` to hide a line <!-- gone -->")
+    assert "gone" not in P.render("use `<!-- kept -->` to hide a line <!-- gone -->")
+    assert "<a " not in P.render("[x](//evil.example/a)") and "<a " in P.render("[x](notes/a.html)")
+
+
+def test_the_session_scaffold_says_when_damaged_lines_were_left_out(cfg, home, capsys):
+    make_topic(cfg, home, "j", ["a :: Alpha :: x"])
+    L.record(cfg, "j", "a:alpha", "ok", quiet=True)
+    with (home / "topics" / "j" / "log.jsonl").open("a") as f:
+        f.write("{not json\n")
+    capsys.readouterr()
+    run(home, "print", "j", "--scaffold", "session", capsys=None)
+    assert "damaged line(s) in the study log" in capsys.readouterr().err
+

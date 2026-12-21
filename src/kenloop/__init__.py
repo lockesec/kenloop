@@ -1,6 +1,6 @@
-"""kenloop: a job search and a study plan that feed each other.
+"""kenloop: study with an honest record of what you can answer on your own.
 
-Find roles, see which skills they ask for that you do not hold, study those,
-and let the facts you actually hold drive the next application.
+An assistant can teach; only unaided answers earn credit. The same record feeds an
+optional job search that lets onto a resume only what has been proved.
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0"

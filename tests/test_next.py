@@ -2,12 +2,13 @@
 import json
 import os
 
-
 from kenloop.career import jobs as J
 from kenloop.core import learn as L
 from kenloop import loop
 from kenloop.career import roles as R
 from kenloop import certs
+
+from conftest import at, make_topic, run
 
 
 def pick(cfg):
@@ -214,3 +215,37 @@ def test_study_takes_a_ladder_rung_you_asked_for_first(cfg, home):
                             "concept": "d:c2"}) + "\n")
     e = pick(cfg)
     assert e["rule"] == "study" and e["argv"][-1] == "d:c2" and "a question you asked" in e["reason"]
+
+
+# --- next is one clear action ------------------------------------------------------------------------
+
+
+def test_next_after_a_first_question_points_at_it_not_at_nothing(home, capsys):
+    """After `ken ask` on a fresh home, next said NOT EVALUABLE 'nothing to work on yet'."""
+    run(home, "ask", "how do I know if my A/B test result is real?")
+    code, out = run(home, "next", capsys=capsys)
+    assert "nothing to work on yet" not in out.out and "no ladder yet" in out.out
+
+
+def test_next_says_to_teach_again_a_due_concept_missed_last_time(cfg, home, monkeypatch, capsys):
+    """Next said `due` (ask it cold) while due said RE-TEACH FIRST."""
+    make_topic(cfg, home, "s", ["b :: p value :: x"])
+    at(monkeypatch, "2030-03-05")
+    L.record(cfg, "s", "b:p-value", "miss", quiet=True)
+    at(monkeypatch, "2030-03-20")
+    e = next(x for x in loop.evaluate(cfg) if x["rule"] == "reviews")
+    assert e["status"] == "fired" and "teach those again" in e["reason"]
+
+
+def test_next_says_welcome_back_after_a_long_gap(cfg, home, monkeypatch, capsys):
+    """Six months away and next said nothing about it."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    at(monkeypatch, "2030-03-02")
+    L.record(cfg, "t", "d:c", "ok", quiet=True)
+    at(monkeypatch, "2030-04-01")
+    _, out = run(home, "next", capsys=capsys)
+    assert "welcome back" not in out.out
+    at(monkeypatch, "2030-09-02")
+    _, out = run(home, "next", capsys=capsys)
+    assert "welcome back: your last answer was 2030-03-02, 6 month(s) ago" in out.out
+

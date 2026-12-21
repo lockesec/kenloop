@@ -293,25 +293,47 @@ def from_same(cfg, apply=False) -> int:
     return OK
 
 
-def show(cfg, topic=None, pending=False) -> int:
+def show_data(cfg, topic=None, pending=False) -> dict:
+    """Every standing link (resolved ends, as written when moved), optionally one topic's or only
+    the proposals: as data."""
     if topic:
         L.need_topic(cfg, topic)
     rows, problems = links(cfg)
     rows = [v for v in rows if (not topic or topic in (v["ra"][0], v["rb"][0])) and (not pending or not v["confirmed"])]
-    if not rows:
-        print("links: none" + (" pending" if pending else "") + (f" on {topic}" if topic else "")
-              + f"; `{H.PROG} link A B --why ...` records one")
-    for v in sorted(rows, key=lambda v: (v["rel"], v["a"], v["b"])):
+    out = []
+    for v in sorted(rows, key=lambda v: (v["rel"], v["ra"], v["rb"])):     # by the ends as they read now
         ra, rb = (f"{t}/{c}" for t, c in (v["ra"], v["rb"]))
-        moved = "" if (ra, rb) == (v["a"], v["b"]) else f" (written {v['a']} / {v['b']})"
-        print(f"  {ra} {v['rel']} {rb}{moved} [{'confirmed' if v['confirmed'] else 'proposed by ' + v['proposed_by']}] "
-              f"{v['why'][:80]}")
-    conf = sum(v["confirmed"] for v in rows)
-    if rows:
-        print(f"{conf} confirmed, {len(rows) - conf} proposed (a proposal counts for nothing until confirmed)")
-    for p in problems:
-        print(f"NOT EVALUABLE: {p}")
-    return NOT_EVALUABLE if problems else OK
+        out.append({"a": ra, "rel": v["rel"], "b": rb,
+                    "written": None if (ra, rb) == (v["a"], v["b"]) else {"a": v["a"], "b": v["b"]},
+                    "confirmed": v["confirmed"], "proposed_by": v["proposed_by"], "date": v["date"],
+                    "confirmed_on": v.get("confirmed_on"), "why": v["why"]})
+    conf = sum(v["confirmed"] for v in out)
+    return {"topic": topic, "pending": pending, "links": out, "confirmed": conf, "proposed": len(out) - conf,
+            "problems": problems, "code": NOT_EVALUABLE if problems else OK}
+
+
+def show_lines(d) -> list:
+    out = []
+    if not d["links"]:
+        out.append("links: none" + (" pending" if d["pending"] else "") + (f" on {d['topic']}" if d["topic"] else "")
+                   + f"; `{H.PROG} link A B --why ...` records one")
+    for v in d["links"]:
+        moved = f" (written {v['written']['a']} / {v['written']['b']})" if v["written"] else ""
+        out.append(f"  {v['a']} {v['rel']} {v['b']}{moved} "
+                   f"[{'confirmed' if v['confirmed'] else 'proposed by ' + v['proposed_by']}] {v['why'][:80]}")
+    if d["links"]:
+        out.append(f"{d['confirmed']} confirmed, {d['proposed']} proposed (a proposal counts for nothing until confirmed)")
+    out += [f"NOT EVALUABLE: {p}" for p in d["problems"]]
+    return out
+
+
+def show(cfg, topic=None, pending=False, as_json=False) -> int:
+    d = show_data(cfg, topic, pending)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(show_lines(d)))
+    return d["code"]
 
 
 def doctor(cfg) -> list:
@@ -395,7 +417,7 @@ def slices(cfg, slug, cid) -> list:
 HT.register_cover(covers)
 
 
-def lens(cfg, slug) -> int:
+def lens_data(cfg, slug) -> dict:
     """Per line of the topic, at its depth: held here; else covered from a holder (still asked here);
     else a lower slice's part held (a partial cover: the rest UNMEASURED); else not held yet. Every
     piece of evidence carries its age and predicted recall now, so a cert passed months ago reads as
@@ -419,20 +441,20 @@ def lens(cfg, slug) -> int:
                 for x, y, word in ((v["ra"], v["rb"], v["rel"]),
                                    (v["rb"], v["ra"], "after" if v["rel"] == "before" else v["rel"])):
                     if x[0] == slug:
-                        peers.setdefault(x[1], []).append(f"{word} {y[0]}/{y[1]}")
+                        peers.setdefault(x[1], []).append({"rel": word, "topic": y[0], "concept": y[1]})
     except NotEvaluable:
         pass                          # contains_edges already reported the damaged ledger
     counts = {"held here": 0, "covered": 0, "partial": 0, "not held": 0}
     borrowed = {k: 0 for k in HT.STANDING_ORDER}
     worst = HT.STANDING_ORDER.index
     edges_here = {e for pair in contains_edges(cfg)[0] for e in pair if e[0] == slug} | {(slug, k) for k in peers}
+    rows = []
     for cid, c in st["concepts"].items():
         d = L.question_depth(cfg, slug, c, "practice")
         here, _ = HT.height_of(HT.own_rows(cfg, slug, cid), d)
         own_band, own_text = HT.standing(cfg, slug, cid)
         if own_damaged:
             own_band, own_text = "UNMEASURED", "this topic's record is damaged or drifted (see below)"
-        parts = [f"here {HT.LEVELS[here]}" + (f" ({own_text})" if here >= 2 or own_band == "missed" else "")]
         best = None                       # the holder whose evidence is most likely still there
         for t, k in covers(cfg, slug, cid)[0]:
             if damaged(t):
@@ -442,11 +464,12 @@ def lens(cfg, slug) -> int:
                 bd, text = HT.standing(cfg, t, k)
                 r = HT.recall_now(cfg, t, k)[0] if bd != "missed" else None
                 key = (worst(bd), r if r is not None else -1)    # STANDING_ORDER is worst first
-                if best is None or key > best[4]:
-                    best = (n, f"{t}/{k}", bd, text, key)
+                if best is None or key > best["key"]:
+                    best = {"from": f"{t}/{k}", "height": n, "label": HT.LEVELS[n], "band": bd, "text": text,
+                            "key": key}
         if best:
-            parts.append(f"covered from {best[1]} ({HT.LEVELS[best[0]]} at {d}; {best[3]}; still asked here)")
-        held_parts, bands = [], []
+            best.pop("key")
+        held = []
         for t, k in slices(cfg, slug, cid):
             if damaged(t):
                 continue
@@ -455,20 +478,15 @@ def lens(cfg, slug) -> int:
             n, _ = HT.height_of(HT.own_rows(cfg, t, k), kd)
             if n >= 2:
                 bd, text = HT.standing(cfg, t, k)
-                bands.append(bd)
                 passed = L.get_key(L.load_config(cfg, t), "complete")
-                held_parts.append(f"{t} part held ({HT.LEVELS[n]} at {kd}; {text}"
-                                  + (f"; {t} passed {passed}" if passed else "") + ")")
-        if held_parts:
-            parts.append("; ".join(held_parts) + f"; the rest UNMEASURED at {d}")
-        if peers.get(cid):
-            parts.append(", ".join(peers[cid]) + " (shown only)")
+                held.append({"topic": t, "concept": k, "height": n, "label": HT.LEVELS[n], "depth": kd,
+                             "band": bd, "text": text, "passed": str(passed) if passed else None})
         if here >= 2:
             status, grey = "held here", own_band
         elif best:
-            status, grey = "covered", best[2]
-        elif held_parts:
-            status, grey = "partial", min(bands, key=worst)
+            status, grey = "covered", best["band"]
+        elif held:
+            status, grey = "partial", min((h["band"] for h in held), key=worst)
         elif own_band == "missed":
             status, grey = "not held", "missed"
         else:
@@ -476,26 +494,61 @@ def lens(cfg, slug) -> int:
         counts[status] += 1
         if grey and status in ("covered", "partial"):
             borrowed[grey] += 1
-        if grey == "missed":
+        rows.append({"concept": cid, "name": c.get("name", cid), "depth": d, "status": status, "band": grey or None,
+                     "here": {"height": here, "label": HT.LEVELS[here], "band": own_band, "text": own_text},
+                     "covered": best, "parts_held": held, "peers": peers.get(cid, []),
+                     "action": "re-teach" if grey == "missed" else "re-check" if grey in ("faded", "UNMEASURED")
+                     else None})
+    return {"topic": slug, "lines": rows, "counts": counts, "linked": len(edges_here),
+            "borrowed": {k: v for k, v in borrowed.items() if v}, "problems": problems,
+            "code": NOT_EVALUABLE if problems else OK}
+
+
+def lens_lines(d) -> list:
+    out = []
+    for r in d["lines"]:
+        h, dp = r["here"], r["depth"]
+        parts = [f"here {h['label']}" + (f" ({h['text']})" if h["height"] >= 2 or h["band"] == "missed" else "")]
+        b = r["covered"]
+        if b:
+            parts.append(f"covered from {b['from']} ({b['label']} at {dp}; {b['text']}; still asked here)")
+        if r["parts_held"]:
+            parts.append("; ".join(f"{p['topic']} part held ({p['label']} at {p['depth']}; {p['text']}"
+                                   + (f"; {p['topic']} passed {p['passed']}" if p["passed"] else "") + ")"
+                                   for p in r["parts_held"]) + f"; the rest UNMEASURED at {dp}")
+        if r["peers"]:
+            parts.append(", ".join(f"{p['rel']} {p['topic']}/{p['concept']}" for p in r["peers"]) + " (shown only)")
+        if r["action"] == "re-teach":
             parts.append("re-teach it first")
-        elif grey in ("faded", "UNMEASURED"):
+        elif r["action"] == "re-check":
             parts.append("re-check it first")
-        print(f"  [{status}{', ' + grey if grey else ''}] {c.get('name', cid)} ({d}): " + "; ".join(parts))
+        grey = r["band"]
+        out.append(f"  [{r['status']}{', ' + grey if grey else ''}] {r['name']} ({dp}): " + "; ".join(parts))
+    counts, slug = d["counts"], d["topic"]
     total = sum(counts.values())
-    print(f"{slug}: {total} line(s): {counts['held here']} held here, {counts['covered']} covered through a link "
-          f"(shown only, still asked), {counts['partial']} a lower slice held (the rest UNMEASURED), "
-          f"{counts['not held']} not held yet")
-    print(f"  links found so far: {len(edges_here)} line(s) of {total} linked to another topic. A map from use, never "
-          "complete: an unlinked line says nothing about what you know from elsewhere (the first question finds out)")
-    print("  key: heard = taught or answered with help; held = an unaided answer is holding; carried = two or "
-          "more in a row over a week. (exam) is the question depth. fresh / fading / faded = predicted recall "
-          "90%+ / 70-90% / under 70%; missed = the last answer was wrong; UNMEASURED = nothing to read")
+    out.append(f"{slug}: {total} line(s): {counts['held here']} held here, {counts['covered']} covered through a link "
+               f"(shown only, still asked), {counts['partial']} a lower slice held (the rest UNMEASURED), "
+               f"{counts['not held']} not held yet")
+    out.append(f"  links found so far: {d['linked']} line(s) of {total} linked to another topic. A map from use, "
+               "never complete: an unlinked line says nothing about what you know from elsewhere (the first "
+               "question finds out)")
+    out.append("  key: heard = taught or answered with help; held = an unaided answer is holding; carried = two or "
+               "more in a row over a week. (exam) is the question depth. fresh / fading / faded = predicted recall "
+               "90%+ / 70-90% / under 70%; missed = the last answer was wrong; UNMEASURED = nothing to read")
     if counts["covered"] + counts["partial"]:
-        print("  borrowed evidence now: " + ", ".join(f"{v} {k}" for k, v in borrowed.items() if v)
-              + " (predicted recall, default scheduler parameters: a prediction, not a measurement)")
-    for p in problems:
-        print(f"NOT EVALUABLE: {p}")
-    return NOT_EVALUABLE if problems else OK
+        out.append("  borrowed evidence now: " + ", ".join(f"{v} {k}" for k, v in d["borrowed"].items())
+                   + " (predicted recall, default scheduler parameters: a prediction, not a measurement)")
+    out += [f"NOT EVALUABLE: {p}" for p in d["problems"]]
+    return out
+
+
+def lens(cfg, slug, as_json=False) -> int:
+    d = lens_data(cfg, slug)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(lens_lines(d)))
+    return d["code"]
 
 
 def _link(cfg, ns) -> int:
@@ -505,13 +558,15 @@ def _link(cfg, ns) -> int:
 
 
 def _links(cfg, ns) -> int:
+    if ns.json and (ns.from_same or ns.confirm):
+        raise UsageError("--json goes with the view, not --from-same or --confirm")
     if ns.from_same:
         return from_same(cfg, ns.apply)
     if ns.apply:
         raise UsageError("--apply goes with --from-same")
     if ns.confirm:
         return confirm(cfg, *ns.confirm)
-    return show(cfg, ns.topic, ns.pending)
+    return show(cfg, ns.topic, ns.pending, ns.json)
 
 
 def commands(groups) -> None:
@@ -531,8 +586,10 @@ def commands(groups) -> None:
     a.add_argument("--confirm", nargs=2, metavar=("A", "B"), help="confirm a proposed link")
     a.add_argument("--from-same", action="store_true", help="propose links from shared `:: same:` keys")
     a.add_argument("--apply", action="store_true", help="with --from-same: write the proposals")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
     a.set_defaults(run=_links)
     a = g.add_parser("lens", help="a topic through its links: each line held here, covered from a topic that "
                                   "holds it (still asked), or a lower slice's part held (the rest UNMEASURED)")
     a.add_argument("slug")
-    a.set_defaults(run=lambda cfg, ns: lens(cfg, ns.slug))
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
+    a.set_defaults(run=lambda cfg, ns: lens(cfg, ns.slug, ns.json))

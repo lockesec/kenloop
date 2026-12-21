@@ -6,8 +6,9 @@ import pytest
 
 from kenloop.core import learn as L
 from kenloop.core.errors import UsageError
+from kenloop.core import height as HT
 
-from conftest import rows
+from conftest import at, make_topic, rows, run
 
 SYL = """# T
 
@@ -74,3 +75,30 @@ def test_due_is_stamped_from_the_schedule(t, home, monkeypatch):
     monkeypatch.setenv("KENLOOP_TODAY", due)
     L.record(t, "t", "ground:tokens", "ok", quiet=True)
     assert rows(home, "t")[-1]["due"] is True
+
+
+# --- a depth asserted deeper than the line's setting -------------------------------------------------
+
+def test_a_deeper_asserted_depth_is_kept_and_marked(cfg, home, monkeypatch, capsys):
+    make_topic(cfg, home, "net", ["a :: one :: x :: depth:exam", "a :: two :: y"])
+    for d in ("2030-01-01", "2030-01-09"):
+        at(monkeypatch, d)
+        L.record(cfg, "net", "a:one", "ok", depth="first-principles", quiet=True)
+        L.record(cfg, "net", "a:two", "ok", depth="first-principles", quiet=True)      # no setting: no mark
+    rows = {r["concept"]: r for r in L.history(cfg, "net")[0]}
+    assert rows["a:one"]["above_setting"] == "exam" and rows["a:one"]["depth"] == "first-principles"
+    assert "above_setting" not in rows["a:two"]
+    h, why = HT.height_of([r for r in L.history(cfg, "net")[0] if r["concept"] == "a:one"], "first-principles")
+    assert h >= 2 and "deeper than the line's exam setting" in why                    # counted, and said
+    capsys.readouterr()
+    run(home, "mastery", "net", "--json")
+    deeper = {c["concept"]: c["asked_deeper"] for c in json.loads(capsys.readouterr().out)["concepts"]}
+    assert (deeper["a:one"], deeper["a:two"]) == (2, 0)                  # both days asked deeper
+
+
+def test_a_hand_written_above_setting_must_be_shallower_than_the_row():
+    import pytest
+    with pytest.raises(ValueError, match="above_setting"):
+        L._check_row({"date": "2030-01-01", "concept": "a:one", "result": "ok", "depth": "exam",
+                      "above_setting": "mechanism"})
+

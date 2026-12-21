@@ -218,3 +218,13 @@ def test_a_damaged_branch_record_refuses_to_append_and_reports(cfg, home, fv, ca
         _br(cfg, STM, "code :: Assembly :: words for instructions")
     assert "code:assembly" not in L.load_state(cfg, "fv")["concepts"]       # the syllabus is untouched too
     assert B.report(cfg) == NOT_EVALUABLE
+
+
+# --- a lone partial on placement ---------------------------------------------------------------------
+
+def test_a_lone_partial_on_placement_asks_one_more_question():
+    """A single partial is undecided, but standing() dropped the probe with no start yet."""
+    from kenloop.core import onramp as O
+    st = O.standing([{"rung": 2, "result": "partial"}], 5)
+    assert st["start"] is None and st["probe"] == 2
+

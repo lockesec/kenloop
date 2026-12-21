@@ -77,7 +77,8 @@ def append(cfg, topic, concept, gap, by, as_, target="", source="", predict="") 
 # --- the offers seam: providers outside the core add offers and own their source keys ---------
 # A provider is any object with `prefix` (its source keys start "<prefix>:"), `offers(cfg, slug,
 # reached_only=True) -> [{source, concept, gap, why}]`, `check_source(cfg, source, rows)` (raise
-# UsageError for an unknown or decided key) and `report(cfg, rows, slug) -> [lines]`. Scouting is
+# UsageError for an unknown or decided key), `report(cfg, rows, slug) -> [lines]` and, when it reads a
+# ledger, `problems(cfg) -> [str]` (what of it could not be read: it can hide an offer). Scouting is
 # one (kenloop/scouts.py); removing its module removes its offers, keys and report lines.
 PROVIDERS: dict = {}
 
@@ -91,6 +92,16 @@ def provider_offers(cfg, slug, reached_only=True) -> list:
     for prov in PROVIDERS.values():
         out += prov.offers(cfg, slug, reached_only)
     return out
+
+
+def provider_problems(cfg) -> list:
+    return [p for prov in PROVIDERS.values() if hasattr(prov, "problems") for p in prov.problems(cfg)]
+
+
+def offers_damaged(cfg) -> list:
+    """Why a list of provider offers may be wrong: an offer lost, or one shown again because the row
+    that decided it could not be read."""
+    return read(cfg)[1] + provider_problems(cfg)
 
 
 # Short words that name nothing. Words of two and three letters count (TLS, SQL, API, SGD, L2, dot,
@@ -142,6 +153,7 @@ def candidates(cfg, slug) -> tuple:
     problems = list(problems)
     b_rows, b_problems = read(cfg)
     problems += b_problems                   # a decision lost to damage would bring its offer back
+    problems += provider_problems(cfg)
     decided = {r["source"] for r in b_rows if r["source"]}
     out, seen = [], {}
     for r in rows:
@@ -181,8 +193,8 @@ def candidates(cfg, slug) -> tuple:
                 out.append({"source": f"etype:{cid}:{et}", "concept": cid,
                             "gap": f"{len(errs)} open {et} errors; latest: {L.signature(errs[-1])[:90]}",
                             "why": "the same kind of error twice: a piece under it may be missing"})
-    from . import onramp as O                 # the scale is the on-ramp's; read only
-    p_rows, p_problems = O.read(cfg, slug)
+    from . import placement as PL             # the on-ramp's placement rows; read only
+    p_rows, p_problems = PL.read(cfg, slug)
     problems += p_problems
     for r in p_rows:
         if r["result"] == "miss":
@@ -257,6 +269,8 @@ def report(cfg, slug=None) -> int:
         else:
             print("  the tool has no open offers for this topic")
         rows = [r for r in rows if r["topic"] == slug]
+    else:
+        src_problems = provider_problems(cfg)
     s = ratios(cfg, rows)
     print(f"  record: {len(rows)} decision(s)"
           + (f"; offers {s['offers']} (tutor {s['by_tutor']}, tool {s['by_tool']}), "
@@ -274,8 +288,9 @@ def report(cfg, slug=None) -> int:
         for line in prov.report(cfg, rows, slug):
             print(line)
     if src_problems:
-        print(f"NOT EVALUABLE {len(src_problems)} unreadable line(s) in the topic's record (first: "
-              f"{src_problems[0]}); the offers above may be missing some")
+        where = "the topic's record" if slug else "the offers"
+        print(f"NOT EVALUABLE {len(src_problems)} unreadable line(s) in {where} "
+              f"(first: {src_problems[0]}); the offers above may be missing some")
     if problems:
         print(f"NOT EVALUABLE {len(problems)} unreadable line(s) in branches.jsonl (first: {problems[0]}); "
               "the counts above may be missing some")

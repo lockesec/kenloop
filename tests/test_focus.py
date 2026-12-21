@@ -8,7 +8,7 @@ from kenloop.core import focus as FO
 from kenloop.core import learn as L
 from kenloop.core.errors import NotEvaluable, UsageError
 
-from conftest import run
+from conftest import run, session
 
 
 @pytest.fixture
@@ -74,10 +74,7 @@ def test_a_damaged_focus_ledger_is_not_read_in_part(two, home):
 
 def test_session_shows_a_focus_elsewhere(two, home, capsys):
     run(home, "focus", "blockchain")
-    capsys.readouterr()
-    run(home, "session", "black-holes")
-    out = capsys.readouterr().out
-    assert "focus: blockchain (this session is outside it" in out
+    assert session(home, capsys, "black-holes")[1]["focus"] == {"focus": "blockchain", "outside": True}
 
 
 def test_doctor_reports_a_focus_on_a_removed_topic(two, home, capsys):

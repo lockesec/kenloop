@@ -1,6 +1,74 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-21)
+
+**Upgrading from 0.2.0:** no rebuild is needed. Run `ken doctor --fix` once if your home is a git repo: it adds the
+merge line for the new `curiosity.jsonl`. If a script reads ken's exit codes, see "Exit codes" below: some views that
+exited 0 on a damaged record now exit 2.
+
+### New
+
+- **Curiosity mode, `ken explore`.** Some sessions are not study: a paper picked apart, a problem broken down, an open
+  conversation. They are recorded and never graded: an entry has no score, places nothing and makes nothing due. It
+  keeps what was explored, the questions raised, the holes found in a claim (the tutor's own included) and one line in
+  your words of what stuck. The `ken-explore` skill runs the conversation.
+- **Bridges from curiosity into study.** A bridge links an entry to a concept you study, so the tutor can use your own
+  conversation as the example. It needs one sentence saying what the two share underneath, it is scored instead of you
+  (unused, landed, extended), and it fades after 60 days unless it lands.
+- **An experiment on yourself, `ken explore pair` and `pairs`.** A coin picks which of two concepts may be bridged; the
+  other is the control. `pairs` compares cold recall at 7 and 30 days and a transfer question, beside the smallest effect
+  that many pairs could detect with a paired t-test, and gives no verdict below it.
+- **`ken session` with no topic** says where things stand (focus, last close, an exam date near or past, what is due) and
+  stops. The tutor now asks what you want to do before it picks a topic, a mode or a recall.
+- **Practice exams follow the real exam.** Put `:: weight:N` on a `## Path` rung and `ken cert exam` draws by those
+  shares; it names the share of the exam it could not cover. `ken next` offers a practice exam once a topic you mean to
+  pass is half studied, then every two weeks, and asks about an exam date that has passed.
+- **`ken due SLUG --warmup`** picks the few recalls that open a session, most likely forgotten first, and lists apart what
+  must be taught again before it is asked.
+- **`ken held`** answers whether the teaching held: each taught concept's first cold answer, by how long it waited and by
+  month, beside how much you felt you learned.
+- **`ken calibration` checks the schedule too:** the recall it predicted at each review against what you recalled, across
+  all topics, with no verdict before 200 reviews.
+- **`--json` on the views** scripts and assistants read: `board`, `due`, `session`, `mastery`, `held`, `gaps`, `lens`,
+  `links`, `doctor`, `jobs digest`, `jobs wants`, `jobs gaps` and `jobs check-claims`, as `next` had. Each document carries
+  `code`; a view that cannot run prints `{"code", "error"}`. docs/commands.md lists every field and a test holds the list.
+- **`ken doctor --study`** leaves the job search out, so the exit code speaks for the study record alone.
+- **`ken jobs check-claims` takes a role slug**, and the digest puts a board missed several days running at the top.
+- **ken-mcp** gains seven `ken_explore_*` tools, `json` on eight views, `before` on `ken_record`, `warmup` on `ken_due`
+  and `study` on `ken_doctor`; `ken_session` works with no topic. Every argument now has a description.
+
+### Record fixes
+
+- **Lines added to `syllabus.md` and not yet synced are said.** `due` read 0 due, `doctor` CLEAN and `board` 0% as if they
+  did not exist; the views now exit 2 and name `ken sync`.
+- **A verdict on you waits for evidence.** `calibration` said OVERCONFIDENT or UNDERCONFIDENT from five answers, and
+  `mastery` named a blind spot from a handful. Both now need the 95% range to rule out chance.
+- **`ken close` no longer doubles a session** when it refuses the `--fuzzy` line: it checks before it writes.
+- **A second sitting's printout** takes its own close, not the morning's.
+- **A job's coverage report survives a moved home.** Copying or moving the home, or reading it with another install, marked
+  every report stale. Reports already written stay fresh where they are.
+- **`jobs upskill` with no facts.md** counted every wanted skill as one you lack; it is now NOT EVALUABLE.
+- **`ken rename`** no longer warns of a drift it is about to repair.
+
+### Exit codes
+
+- **Damage is said on every study view.** With `scouts.jsonl` damaged, `branch`, `session`, `next` and `talk` changed what
+  they offered and said nothing; all four now name it, and `branch` and `session` exit 2. `session` exited 0 on a damaged or
+  emptied log; `ask` called a concept gone when the file saying where it moved could not be read; `jobs org` skipped a
+  damaged role in silence; `jobs digest` exited 0 with a board read in part. Each now exits 2 and says why. A test damages
+  every ledger in turn and runs the study views.
+- **`doctor` reports more:** unsynced lines, a past exam date, an unreadable `.ken-format`, a damaged `upskill.json`, a
+  checked role whose posting is gone, and one row number given out by two machines before a merge.
+- **Text that could drive a terminal or hide from you is refused.** A command-line value holding a control, a bidirectional
+  or an invisible character, or a line break (some options already refused those), exits 64. Text already stored or fetched
+  from a posting is shown with them replaced. Before, a stored value could print as if ken had said it.
+
+### Docs and tests
+
+- The reference is split by reader: `docs/jobs.md`, `docs/mcp.md` and `docs/text-reading.md` came out of `commands.md` and
+  `trust-rules.md`; the old headings point there. SECURITY.md lists every request and program ken runs.
+- CI replays the homes that released versions wrote, checks every command and flag the docs and skills name against the
+  parser, and lints with ruff. `sh tests/parallel.sh` runs the suite in four parts.
 
 ## 0.2.0 (2026-12-05)
 
@@ -179,7 +247,8 @@ this version is stamped (`.ken-format`); an older ken reading it says to upgrade
   It no longer offers `mode` dialogue (always refused: graded by a rubric) or teach (use `ken_taught`).
   `ken_taught` takes `overview`, `ken_talk` takes `protocol` with the concept optional, `ken_next` takes
   `lane`, `ken_settings` takes a list for `clear`, and `ken_regrade` refuses a date that does not exist.
-  The server finds `ken` beside itself before PATH, and a NOT EVALUABLE answer is flagged as an error.
+  The server finds `ken` beside itself before PATH. A call that did nothing (exit 64: an unknown topic or
+  concept, a malformed call) sets `isError`; NOT EVALUABLE (exit 2) is an answer, labelled in the text.
   A relative path with a line break, a null request id, and a non-numeric or out-of-range
   `KENLOOP_MCP_TIMEOUT` / `KENLOOP_MCP_MAX_OUTPUT` are refused or fall back to the default.
   `ken regrade --on` with a date that does not exist is a usage error, not a crash. A new test reads ken's

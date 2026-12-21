@@ -5,7 +5,7 @@ import pytest
 from kenloop.core import learn as L
 from kenloop.core import onramp as O
 
-from conftest import run
+from conftest import run, session
 
 NOTES = "# Notes on the learner\n\n## 2030-02-01\n- old rule\n\n## {day}\n- same day rule\n"
 SYLLABUS = """# Cloud
@@ -38,17 +38,12 @@ def test_folded_hides_a_note_written_the_day_the_profile_was_updated(cfg, home, 
     L.plan(cfg, "t")
     (home / "learner.md").write_text(NOTES.format(day=_today()))
     (home / "profile.md").write_text(f"# Learner profile\n\nUpdated: {_today()}\n\n## Who\n\nSecurity.\n")
-    capsys.readouterr()
-    run(home, "session", "t")
-    assert "same day rule" in capsys.readouterr().out          # the control: by day alone it shows
+    assert f"{_today()}: same day rule" in session(home, capsys, "t")[1]["learner_notes"]  # control: by day it shows
     assert run(home, "profile", "--folded")[0] == 0
     text = (home / "profile.md").read_text()
     assert f"Updated: {_today()}\nFolded: 2\n" in text and "Security." in text
-    capsys.readouterr()
-    run(home, "session", "t")
-    out = capsys.readouterr().out
-    assert "same day rule" not in out and "Folded" not in out
-    assert "learner notes since the profile: none; 2 older one(s) are in the profile" in out
+    d = session(home, capsys, "t")[1]
+    assert d["learner_notes"] == [] and d["notes_in_profile"] == 2 and d["profile"]["lines"] == ["## Who", "Security."]
 
 
 def test_a_note_written_after_folding_shows_and_folding_again_is_stable(cfg, home, capsys):
@@ -57,11 +52,8 @@ def test_a_note_written_after_folding_shows_and_folding_again_is_stable(cfg, hom
     (home / "profile.md").write_text("# Learner profile\n\nUpdated: 2030-01-01\n")
     run(home, "profile", "--folded")
     run(home, "note", "--learner", "a later rule")
-    capsys.readouterr()
-    run(home, "session", "t")
-    out = capsys.readouterr().out
-    assert "a later rule" in out and "same day rule" not in out
-    assert "learner notes since the profile: 1 (fold them in); 2 older" in out
+    d = session(home, capsys, "t")[1]
+    assert d["learner_notes"] == [f"{_today()}: a later rule"] and d["notes_in_profile"] == 2
     run(home, "profile", "--folded")
     run(home, "profile", "--folded")
     assert (home / "profile.md").read_text().count("Folded: 3\n") == 1
@@ -72,9 +64,7 @@ def test_a_folded_count_larger_than_the_notes_is_not_trusted(cfg, home, capsys):
     L.plan(cfg, "t")
     (home / "learner.md").write_text(NOTES.format(day=_today()))
     (home / "profile.md").write_text(f"# Learner profile\n\nUpdated: {_today()}\nFolded: 9\n")
-    capsys.readouterr()
-    run(home, "session", "t")
-    assert "same day rule" in capsys.readouterr().out          # notes were removed: the day rule holds
+    assert f"{_today()}: same day rule" in session(home, capsys, "t")[1]["learner_notes"]  # day rule holds
 
 
 def test_folded_without_a_profile_or_an_updated_line(cfg, home, capsys):
@@ -89,12 +79,10 @@ def test_brief_leaves_the_profile_text_out_and_keeps_new_notes(cfg, home, capsys
     L.plan(cfg, "t")
     (home / "learner.md").write_text("# Notes on the learner\n\n## 2030-03-10\n- new rule\n")
     (home / "profile.md").write_text("# Learner profile\n\nUpdated: 2030-03-01\n\n## Who\n\nSecurity.\n")
-    capsys.readouterr()
-    run(home, "session", "t")
-    assert "Security." in capsys.readouterr().out
-    run(home, "session", "t", "--brief")
-    out = capsys.readouterr().out
-    assert "Security." not in out and "2 line(s), not shown (--brief)" in out and "new rule" in out
+    assert session(home, capsys, "t")[1]["profile"]["lines"] == ["## Who", "Security."]
+    d = session(home, capsys, "t", "--brief")[1]
+    assert d["profile"]["lines"] is None and d["profile"]["line_count"] == 2
+    assert d["learner_notes"] == ["2030-03-10: new rule"]
 
 
 def test_empty_rungs_are_named_by_place_and_session(cfg, cloud, capsys):
@@ -105,8 +93,7 @@ def test_empty_rungs_are_named_by_place_and_session(cfg, cloud, capsys):
     line = ("2 of 3 rung(s) have no concepts yet (1 services, 2 rules): add a line under ## Concepts in "
             "syllabus.md, then `ken sync cloud`, before placing")
     assert line in out and "--start 0` starts from the ground up" in out
-    run(cloud, "session", "cloud")
-    assert line in capsys.readouterr().out
+    assert session(cloud, capsys, "cloud")[1]["scale"]["empty_rungs"] == [1, 2]
 
 
 def test_a_full_scale_says_nothing_about_empty_rungs(cfg, cloud, capsys):
@@ -115,8 +102,7 @@ def test_a_full_scale_says_nothing_about_empty_rungs(cfg, cloud, capsys):
     L.sync(cfg, "cloud", quiet=True)
     capsys.readouterr()
     run(cloud, "place", "cloud")
-    run(cloud, "session", "cloud")
-    assert "have no concepts yet" not in capsys.readouterr().out
+    assert session(cloud, capsys, "cloud")[1]["scale"]["empty_rungs"] == []
 
 
 def test_a_note_that_opens_with_todays_date_does_not_repeat_it(cfg, home, capsys):

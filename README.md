@@ -18,12 +18,10 @@ Designed for:
 
 Everything kenloop keeps stays in plain files, so any assistant can pick up where the last one stopped.
 
-An AI can help you study; only what you answer without it counts.
-
 Optional job-search and exam tools connect your study to a practical goal.
 
 How it is built: a plain-Python CLI with no AI calls and plain files for every record; over
-2,200 tests, property tests among them; a scheduler checked against the reference py-fsrs
+2,800 tests, property tests among them; a scheduler checked against the reference py-fsrs
 implementation ([DESIGN.md](DESIGN.md)); and one rule throughout: when kenloop cannot read
 what it needs, it says NOT EVALUABLE (exit 2) instead of reporting a clean result.
 
@@ -46,13 +44,7 @@ $ ken jobs check-claims resumes/draft-example-folio.md
 VIOLATION not held     oauth: not under ## Held: - OAuth — planned
 ```
 
-After installing, clone the repository to run the full demo (not included in the package):
-
-```sh
-git clone https://github.com/lockesec/kenloop
-cd kenloop
-sh examples/demo.sh
-```
+The full demo runs from a clone: `sh examples/demo.sh` after [installing](#install).
 
 ## How it works
 
@@ -78,24 +70,67 @@ Go as fast as you like: an early unaided answer can earn credit, subject to the 
 Topics can mark concepts as **settled**, **frontier** (active research), or **open**. Your
 own knowledge gaps and the field's unanswered questions stay distinct.
 
+## Install
+
+Requires Python 3.11+. Install from a clone, in a virtual environment:
+
+```sh
+git clone https://github.com/lockesec/kenloop && cd kenloop
+python3 -m venv .venv && . .venv/bin/activate
+pip install .                                 # `ken` and `ken-mcp`, on PATH while the venv is active
+ken --version
+ken init                                      # creates your data directory and prints where it is
+sh examples/demo.sh                           # optional: the offline demo, on invented data
+```
+
+An assistant runs `ken` from its own shell, where this venv is not active. Link both commands onto
+your PATH, from the clone:
+
+```sh
+mkdir -p ~/.local/bin && ln -s "$PWD/.venv/bin/ken" "$PWD/.venv/bin/ken-mcp" ~/.local/bin/
+```
+
+The clone carries the skills, the rule documents and the demo. `pip install
+git+https://github.com/lockesec/kenloop` installs the package alone, without them.
+
+The command is `ken`; `kenloop` also works. All study data lives in plain files in your
+data directory (normally `~/.local/share/kenloop`). Set `KENLOOP_HOME` to
+choose another location.
+
 ## Quick start
 
 For the intended workflow, use an assistant that can read your kenloop files and run `ken`,
 with persistent memory configured in that assistant. kenloop makes no AI calls and does not
 install or configure a memory service. It also works on its own with a question bank.
 
-Requires Python 3.11+. Install in a virtual environment:
+### With Claude Code (the intended way)
+
+From the clone, give Claude Code the skills:
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install git+https://github.com/lockesec/kenloop
-ken init
+mkdir -p ~/.claude/skills && cp -r skills/ken-* ~/.claude/skills/   # all nine: ken-tutor hands off to the others
+```
+
+Start Claude Code and say what you want to learn ("teach me statistics", "quiz me on my topic").
+`ken-tutor` picks it up; if it does not, type `/ken-tutor`. `/skills` lists the nine `ken-*`
+skills once they are loaded.
+
+`ken-tutor` is the router: it starts each session with `ken session` (which shows your learner profile,
+`ken profile`, first), picks the mode from what you ask and how the topic is set (place, teach,
+dialogue, drill, exam, scout), says which, and hands over to that mode's skill. Your assistant can
+help create the syllabus and question bank as you go.
+
+The package also installs `ken-mcp`, an MCP server over a fixed set of `ken` verbs, enough to run a
+whole lesson: `claude mcp add kenloop -- ken-mcp`. It validates every value, takes no flag from the
+model and no path outside the study home; [docs/mcp.md](docs/mcp.md) lists every tool.
+
+### On your own, or with another assistant
+
+```sh
 ken plan black-holes --goal "why light cannot escape"
 ```
 
-`ken init` prints your data directory (normally `~/.local/share/kenloop`). In that directory,
-edit `topics/black-holes/syllabus.md` and add a line under `## Concepts`:
+In your data directory, edit `topics/black-holes/syllabus.md` and add a line under `## Concepts`:
 
 ```markdown
 - gravity :: event horizon :: why light cannot escape from inside it
@@ -117,54 +152,26 @@ prints the instructions and format for building that bank.
 Every note a tutor writes (printouts, foundations, reading notes, dialogues) is listed by `ken notes`
 and rendered to one page, `<home>/notes/index.html`, which `ken close` rebuilds after each lesson.
 
-### Use it with Claude (the tutor)
-
-The intended way to study is with an AI tutor driving `ken`. With Claude Code:
-
-```sh
-git clone https://github.com/lockesec/kenloop && cd kenloop
-pip install .                                 # puts `ken` (and `ken-mcp`) on your PATH
-ken --version                                 # check: the tutor calls this command
-mkdir -p ~/.claude/skills && cp -r skills/ken-* ~/.claude/skills/   # all eight: ken-tutor hands off to the others
-```
-
-Start Claude Code and say what you want to learn ("teach me statistics", "quiz me on my topic").
-`ken-tutor` picks it up; if it does not, type `/ken-tutor`. `/skills` lists the eight `ken-*`
-skills once they are loaded.
-
-The package also installs `ken-mcp`, a stdio MCP server with a fixed set of `ken` verbs (session, next,
-board, due, mastery, talk, notes, gaps, cert exam, doctor, the jobs board, show and check-claims; record,
-taught, note, close, gap, regrade, focus, settings, foundations and print write), enough to run a whole
-lesson: `claude mcp add kenloop -- ken-mcp`. It validates every value, never takes a path outside
-the study home or a flag from the model, and reads ken's exit codes as answers (2 is NOT EVALUABLE;
-64, a call that named an unknown topic or concept and did nothing, is flagged as an error).
-The skills, the rule documents and the demo live in the repository, not in the installed
-package, so clone it for them: `git clone https://github.com/lockesec/kenloop`.
-`ken-tutor` is the router: it starts each session with `ken session` (which shows your learner profile,
-`ken profile`, first), picks the mode from what you
-ask and how the topic is set (place, teach, dialogue, drill, exam, scout), says which, and hands
-over to that mode's skill. Your assistant can help create the syllabus and question bank as you go.
-
-The command is `ken`; `kenloop` also works. All study data lives in plain files in your
-data directory. Set `KENLOOP_HOME` to choose another location.
-
 ## Job search and exams
 
 Two optional sidecars connect study to a goal: `jobs` for the job search and `cert` for exams.
 
-**Job search.** List your skills under `## Held` in `facts.md`, put your resume at
-`resumes/resume.md`, and configure company boards in `config.toml`, all in your data directory.
+**Job search.** List your skills under `## Held` in `facts.md` and put your resume at
+`resumes/resume.md`, both in your data directory. Save a posting's text as `posting.txt`, then take
+it in and check it:
 
 ```sh
-ken jobs digest                              # new postings, filtered by your preferences
-ken jobs check ROLE                          # compare a posting with your skills and resume
-ken jobs upskill                             # calculate demand for missing skills
-ken plan web-security --from-gap "Web security"
-ken jobs check-claims resumes/resume.md       # check claims against facts.md
+ken jobs intake --company Acme --role "Site reliability engineer" --jd posting.txt
+ken jobs check acme-site-reliability-engineer   # the slug intake printed: posting vs skills and resume
+ken jobs check-claims resumes/resume.md          # every claim on the resume must be held in facts.md
+ken jobs upskill                                 # demand for the skills you lack, across checked roles
+ken plan web-security --from-gap "Web security"  # study a bucket upskill named
 ```
 
-`jobs digest` is made for a daily run and leads with what is new since yesterday. Boards,
-keyword packs and what the claim check can and cannot see: [the job search](docs/commands.md#the-job-search).
+`check` matches the terms in the lexicon packs; a posting or resume naming none of them is NOT
+EVALUABLE (exit 2), not a clean result. `ken jobs digest` lists new postings from the company boards
+you configure in `config.toml`, and is made for a daily run. Boards, keyword packs and what the
+claim check can and cannot see: [the job search](docs/jobs.md).
 
 **Exams.** `ken cert exam-date TOPIC --set YYYY-MM-DD` schedules reviews before an exam. `ken cert assessment TOPIC --source ... --area DOMAIN=PCT` keeps a vendor's practice test beside your own record, so a tutor's marks get a second rater.
 `ken cert exam TOPIC` runs a practice exam from your question bank; misses guide further study.
@@ -215,8 +222,11 @@ How it was checked and known holes: [docs/limits.md](docs/limits.md).
 ## Documentation
 
 - [Commands and data layout](docs/commands.md): full reference, configuration, and how `next` decides
+- [The job search](docs/jobs.md): what `jobs check` reads from a posting, matching, `[wants]`, the digest, lexicon packs
+- [ken-mcp](docs/mcp.md): the MCP server for an assistant, and every tool it offers
+- [How text is read](docs/text-reading.md): disguised words, how a term is matched, the Markdown reading
 - [Limits](docs/limits.md): how it was checked, known holes, what is untested
-- [Trust rules](docs/trust-rules.md): credit, graduation, claim checks, and every shape the gate does not read
+- [Trust rules](docs/trust-rules.md): what counts as held, credit, graduation, the record, and known limits
 - [Dialogue rules](docs/dialogue-rules.md) and [tutor rules](docs/tutor-rules.md): instructions for your assistant
 - [Research references](docs/references.md): sources behind the learning design
 - [Design and review history](DESIGN.md): implementation decisions and what was checked

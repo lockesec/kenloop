@@ -9,6 +9,7 @@ from kenloop.career import jobs as J
 from kenloop.career import roles as R
 from kenloop.core.errors import UsageError
 from kenloop.career import config as CC
+
 from conftest import run
 
 
@@ -96,7 +97,6 @@ def test_untitled_discover_posting_is_named_and_skipped(tmp_path, capsys, monkey
     posts = [{"board": "greenhouse", "org": "acme", "ext_id": "7", "title": "", "location": "", "url": "", "jd": ""},
              {"board": "greenhouse", "org": "acme", "ext_id": "8", "title": "Dev", "location": "", "url": "", "jd": "REST"}]
     monkeypatch.setattr(S, "fetch", lambda b, o, c, k=None: S.FetchResult("ok", list(posts), total=2))
-    capsys.readouterr()
     rc, out = run(h, "jobs", "discover", "--board", "greenhouse", "--company", "acme", "--intake", capsys=capsys)
     assert rc == 0 and "SKIPPED" in out.out and "no title" in out.out and "1 without a title skipped" in out.out
 
@@ -261,3 +261,34 @@ def test_discover_intake_names_a_damaged_role_and_still_takes_in_the_rest(home, 
     code, out = run(home, "jobs", "discover", "--board", "fixture", "--company", "acme", "--intake", capsys=capsys)
     assert code == 2 and "broken" in out.out + out.err
     assert (home / "roles" / "acme-other" / "meta.json").is_file()
+
+
+# --- role slugs, markdown links and the stale-demand lexicon digest ----------------------------------
+
+def test_a_long_title_still_makes_a_safe_role_slug_with_its_suffix():
+    from kenloop.career import roles as R
+    from kenloop.core import home as H
+    title = "Senior Principal Staff Detection Engineer " * 4
+    a, b = R.role_slug("Acme", title), R.role_slug("Acme", title + "II")
+    assert len(a) <= 100 and a != b and H.safe_name(a, "x")
+    s = R.role_slug("Acme", title, "1234567890")
+    assert len(s) <= 100 and s.endswith("-1234567890") and H.safe_name(s, "x")
+    assert R.role_slug("Acme", "SOC Analyst") == "acme-soc-analyst"           # short slugs unchanged
+
+
+def test_editing_a_lexicon_makes_the_demand_digest_stale(cfg, home):
+    """Inputs_digest hashed facts, config and roles but not the lexicons that decide claimable."""
+    from kenloop.career import demand as DM
+    (home / "lexicons").mkdir(exist_ok=True)
+    (home / "mine.toml").write_text('[terms]\nweb = ["oauth"]\n')
+    cfg.user_lexicon = "mine.toml"
+    before = DM.inputs_digest(cfg)
+    (home / "mine.toml").write_text('[terms]\nweb = ["oauth", "saml"]\n')
+    assert DM.inputs_digest(cfg) != before
+
+
+def test_a_link_with_table_or_markup_characters_is_text():
+    from kenloop.career import roles as R
+    assert R.md_link("t", "https://a.com/x|y|z") == "t"
+    assert R.md_link("t", "https://a.com/x?a=1&b=2#f") == "[t](https://a.com/x?a=1&b=2#f)"
+

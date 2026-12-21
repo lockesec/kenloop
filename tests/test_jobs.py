@@ -219,10 +219,10 @@ def test_workday_requisition_with_an_underscore_is_matched_whole():
     first _R<digit>, so R26_554 never matches another year's R25_554, and a retitle still matches."""
     from kenloop.career import digest as D
     stored = "/job/Bengaluru-IND/Staff-Threat-Intelligence-Researcher_R26_554"
-    assert D._id_match(stored, "/job/Bengaluru-IND/Senior-Staff-TI-Researcher_R26_554")
-    assert not D._id_match(stored, "/job/Remote-United-States/Other-Role_R25_554")
-    assert not D._id_match(stored, "/job/Remote-United-States/Staff-Threat-Intelligence-Researcher_R26_1225")
-    assert D._id_match("/job/X/Role_R26_1053-1", "/job/Y/Role-Retitled_R26_1053-1")
+    assert D.id_match(stored, "/job/Bengaluru-IND/Senior-Staff-TI-Researcher_R26_554")
+    assert not D.id_match(stored, "/job/Remote-United-States/Other-Role_R25_554")
+    assert not D.id_match(stored, "/job/Remote-United-States/Staff-Threat-Intelligence-Researcher_R26_1225")
+    assert D.id_match("/job/X/Role_R26_1053-1", "/job/Y/Role-Retitled_R26_1053-1")
 
 
 def test_reconcile_names_roles_it_cannot_place_and_never_says_clean_on_none(cfg, home, capsys):

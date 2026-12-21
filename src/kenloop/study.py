@@ -10,9 +10,14 @@ from .core import learn as L
 from .core import onramp as O
 from .core import questions as Q
 from .core import recall as RC
+from .core import reviews as RV
 from .core import views as V
 from .core.args import count as _count
-from .core.errors import OK
+from .core.errors import OK, UsageError
+
+
+def doctor(cfg) -> list:
+    return Q.doctor(cfg)          # the questions ledger; the topics' own records are doctor's first check
 
 
 def _plan(cfg, ns) -> int:
@@ -56,11 +61,12 @@ def _foundations(cfg, ns) -> int:
 
 
 def _mastery(cfg, ns) -> int:
-    return V.mastery(cfg, ns.slug)
+    return V.mastery(cfg, ns.slug, ns.json)
 
 
 def _board(cfg, ns) -> int:
-    return V.board(cfg)
+    from .modules import boards
+    return V.board(cfg, ns.json, boards(cfg))
 
 
 def _ask(cfg, ns) -> int:
@@ -91,7 +97,11 @@ def _beliefs(cfg, ns) -> int:
 
 
 def _due(cfg, ns) -> int:
-    return L.due(cfg, ns.slug, ns.limit, ns.lane)
+    if ns.warmup:
+        if not ns.slug or ns.lane:
+            raise UsageError("--warmup picks for one topic: `due SLUG --warmup`")
+        return RV.warmup(cfg, ns.slug, ns.warmup, ns.json)
+    return L.due(cfg, ns.slug, ns.limit, ns.lane, ns.json)
 
 
 def _misconceptions(cfg, ns) -> int:
@@ -244,7 +254,9 @@ def commands(groups) -> None:
     a.add_argument("--scaffold", action="store_true")
     a = ls.add_parser("mastery", help="badges per concept, with calibration, reasoning and question types")
     a.add_argument("slug")
-    ls.add_parser("board", help="every topic: mastery and what is due")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
+    bp = ls.add_parser("board", help="every topic: mastery and what is due")
+    bp.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
     a = ls.add_parser("ask", help="start a ladder from any question; alone, list your questions and how far you have climbed")
     a.add_argument("question", nargs="?")
     a = ls.add_parser("rung", help="add one rung to a question's ladder: a new concept line, or --existing")
@@ -280,6 +292,9 @@ def commands(groups) -> None:
     a.add_argument("slug", nargs="?")
     a.add_argument("--lane", choices=("career", "interest"), help="only that lane's topics")
     a.add_argument("--limit", type=_count, default=20)
+    a.add_argument("--warmup", type=_count, nargs="?", const=RV.WARMUP, metavar="N",
+                   help=f"one topic: the N (default {RV.WARMUP}) to open a session with, most likely forgotten first")
+    a.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
     a = ls.add_parser("misconceptions", help="recurring errors and what to do about them")
     a.add_argument("slug")
     a = ls.add_parser("calibration", help="are your confidence ratings honest?")

@@ -1,0 +1,41 @@
+{
+ "concepts": {
+  "wire:packets": {
+   "name": "packets",
+   "domain": "wire",
+   "desc": "what a packet carries, for a defender",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "packets"
+  },
+  "wire:spoofing": {
+   "name": "spoofing",
+   "domain": "wire",
+   "desc": "forging a source address",
+   "scope": "exam",
+   "status": "",
+   "part_of": "",
+   "before": "",
+   "intent": "",
+   "depth": "",
+   "rung": "",
+   "same": "",
+   "attempts": 1,
+   "correct": 0,
+   "partials": 1,
+   "streak": 0,
+   "guesses": 0,
+   "hints": 0,
+   "last_seen": "2030-01-13",
+   "stability": 0.212,
+   "difficulty": 6.4133,
+   "interval": 1,
+   "due": "2030-01-14"
+  }
+ }
+}

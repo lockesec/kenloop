@@ -6,7 +6,7 @@ from kenloop import cli
 from kenloop.career import config as CC
 from kenloop.core import learn as L
 
-from conftest import run
+from conftest import make_topic, run
 
 
 def _topic(home, slug, body):
@@ -85,3 +85,30 @@ def test_a_rename_then_a_move_is_followed(home, capsys):
     assert run(home, "move", "cert", "exam:emb", "deep", capsys=capsys)[0] == 0
     assert L.locate(_cfg(home), "cert", "exam:embeddings") == ("deep", "exam:emb")
     assert L.load_state(_cfg(home), "deep")["concepts"]["exam:emb"]["attempts"] == 2
+
+
+# --- move into a lowercase heading, and refusing a damaged marks ledger ------------------------------
+
+def test_a_move_into_a_lowercase_concepts_heading_works(cfg, home, capsys):
+    """The parser reads `## concepts` in any case; insert_concepts crashed with StopIteration."""
+    make_topic(cfg, home, "a", ["d :: one :: x"])
+    L.plan(cfg, "b")
+    (home / "topics" / "b" / "syllabus.md").write_text("## concepts\n- e :: two :: y\n")
+    L.sync(cfg, "b", quiet=True)
+    code, out = run(home, "move", "a", "d:one", "b", capsys=capsys)
+    assert code == 0, out.err
+    assert "d:one" in L.load_state(cfg, "b")["concepts"]
+
+
+def test_move_refuses_when_a_marks_ledger_is_damaged(cfg, home, capsys):
+    """A damaged marks.jsonl read as 'no mark', so move went ahead and the mark was lost."""
+    from kenloop.core import marks as M
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    make_topic(cfg, home, "sec", ["c :: three :: z"])
+    M.mark(cfg, "net", "a:one", "problem")
+    with M._marks_path(cfg, "net").open("a") as f:
+        f.write("{half\n")
+    code, out = run(home, "move", "net", "a:one", "sec", capsys=capsys)
+    assert code == 2 and "marks ledger is damaged" in out.err
+    assert not (home / "topics" / "net" / "moves.jsonl").exists()
+

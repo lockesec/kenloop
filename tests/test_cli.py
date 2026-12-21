@@ -1,7 +1,7 @@
 """The exit contract: one meaning per code."""
 from kenloop import cli
 
-from conftest import run
+from conftest import at, run
 
 
 def test_usage_errors_are_64(home, capsys):
@@ -36,3 +36,20 @@ def test_rebuild_check_drift_is_3(home, capsys):
     (home / "topics" / "t" / "log.jsonl").write_text("")
     assert run(home, "rebuild", "t", "--check")[0] == 3
     assert run(home, "doctor")[0] == 3
+
+
+# --- a bad clock; a home that is a file --------------------------------------------------------------
+
+def test_a_bad_clock_setting_is_a_usage_error_for_doctor_too(home, monkeypatch):
+    """Doctor printed CLEAN, exit 0, with KENLOOP_TODAY=garbage."""
+    at(monkeypatch, "garbage")
+    assert run(home, "doctor")[0] == 64
+
+
+def test_a_home_that_is_a_file_is_a_usage_error_not_an_internal_error(tmp_path, capsys):
+    """NotADirectoryError surfaced as 'internal error'."""
+    f = tmp_path / "home"
+    f.write_text("x")
+    code, out = run(f, "board", capsys=capsys)
+    assert code == 64 and "is a file" in out.err and "internal error" not in out.err
+

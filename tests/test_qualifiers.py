@@ -240,3 +240,19 @@ def test_more_learning_names_are_not_a_qualifier(name):
 def test_still_more_learning_names(name):
     b = [x for x in F.blocks(f"## Held\n- {name} learning\n") if x.held and not x.heading]
     assert b and not b[0].qualified
+
+
+# --- a leading level word ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", ["- Beginner Docker", "- Rusty Docker", "- [x] Basic Docker",
+                                  "- Intro Docker", "Novice Docker"])
+def test_a_leading_level_word_qualifies_the_line(line):
+    from kenloop.career import facts as F
+    assert F.analyse(f"## Held\n{line}\n").blocks[-1].qualified
+
+
+@pytest.mark.parametrize("line", ["- Docker", "- Basic auth", "- Basic authentication", "- Docker basics"])
+def test_a_line_without_a_leading_level_word_stays_held(line):
+    from kenloop.career import facts as F
+    assert not F.analyse(f"## Held\n{line}\n").blocks[-1].qualified
+

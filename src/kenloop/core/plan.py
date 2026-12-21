@@ -37,10 +37,11 @@ finds the rung you start on:
 """
 
 
-def sync(cfg, slug, quiet=False) -> int:
+def sync(cfg, slug, quiet=False, verdict=True) -> int:
+    """Concepts from syllabus.md into the state. `verdict=False` for a caller that rebuilds from the log
+    next: the drift it would warn about is the one being repaired."""
     L.need_topic(cfg, slug)
-    p = L.tdir(cfg, slug) / "syllabus.md"
-    parsed = L.parse_syllabus(H.read_text(p, "syllabus") if p.exists() else "")
+    parsed = L.parse_syllabus(L.read_syllabus(cfg, slug))
     state = L.load_state(cfg, slug)
     added = 0
     for c in parsed:
@@ -49,13 +50,13 @@ def sync(cfg, slug, quiet=False) -> int:
             added += 1
             cur = state["concepts"][c["cid"]] = {}
         for k in L.IDENTITY:
-            if c.get(k) or k in ("cluster", "desc", "scope", "status", "part_of", "before", "intent", "depth", "rung", "same", "level",
-                                   "knowledge"):
+            if c.get(k) or k in ("cluster", "desc", "scope", "status", "part_of", "before", "intent", "depth", "rung",
+                                   "same", "level", "knowledge"):
                 cur[k] = c.get(k, "")
     L.save_state(cfg, slug, state)
     if not quiet:
         print(f"{slug}: {len(parsed)} concept(s) in the syllabus, {added} new")
-    return L.log_verdict(cfg, slug, state)
+    return L.log_verdict(cfg, slug, state) if verdict else OK
 
 
 @dataclass

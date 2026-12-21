@@ -120,36 +120,57 @@ def review(cfg, topic) -> int:
     return NOT_EVALUABLE if damaged else OK
 
 
-def show(cfg, topic=None) -> int:
+def show_data(cfg, topic=None) -> dict:
+    """Tutor gaps by concept, most first, beside how many concepts were taught: as data."""
     good, damaged = read(cfg)
     rs = [r for r in good if topic is None or r["topic"] == topic]
     tops = [topic] if topic else L.topics(cfg)
     state = {t: L.load_state(cfg, t)["concepts"] for t in tops}
-    taught = sum(1 for t in tops for c in state[t].values() if c.get("taught"))
-    unread = f"; {len(damaged)} damaged line(s) not read, see `{H.PROG} doctor`" if damaged else ""
-    if not rs:
-        print(f"no tutor gaps recorded{' in ' + topic if topic else ''} over {taught} taught concept(s){unread}")
-        return NOT_EVALUABLE if damaged else OK
     by: dict = {}
     for r in rs:
         by.setdefault((r["topic"], r["concept"]), []).append(r)
-    for (t, c), gs in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        print(f"{t} {'(the session)' if c == SESSION else c}: {len(gs)} gap(s)")
-        for g in gs:
-            print(f"  {g['date']} {line(g)}")
     kinds: dict = {}
     for r in rs:
         kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
-    untaught = sum(1 for r in rs if r["concept"] != SESSION
-                   and not state.get(r["topic"], {}).get(r["concept"], {}).get("taught"))
-    whole = sum(1 for r in rs if r["concept"] == SESSION)
-    said = sum(1 for r in rs if r.get("by") == "learner")
-    print(f"tutor gaps: {len(rs)} on {len({k for k in by if k[1] != SESSION})} concept(s), {taught} concept(s) taught"
-          + (f" ({untaught} gap(s) on concepts not marked taught)" if untaught else "")
-          + (f"; {whole} about a session" if whole else "")
-          + (f"; {said} raised by the learner, {len(rs) - said} found by the tutor" if said else "") + "; by kind: "
-          + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])) + unread)
-    return NOT_EVALUABLE if damaged else OK
+    return {"topic": topic, "taught": sum(1 for t in tops for c in state[t].values() if c.get("taught")),
+            "damaged_rows": len(damaged), "total": len(rs),
+            "concepts": [{"topic": t, "concept": c, "gaps": [{"date": g["date"], "kind": g["kind"], "gap": g["gap"],
+                                                                "by": g.get("by") or "tutor"} for g in gs]}
+                         for (t, c), gs in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0]))],
+            "kinds": [{"kind": k, "n": n} for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])],
+            "untaught": sum(1 for r in rs if r["concept"] != SESSION
+                            and not state.get(r["topic"], {}).get(r["concept"], {}).get("taught")),
+            "about_session": sum(1 for r in rs if r["concept"] == SESSION),
+            "by_learner": sum(1 for r in rs if r.get("by") == "learner"),
+            "code": NOT_EVALUABLE if damaged else OK}
+
+
+def show_lines(d) -> list:
+    topic, taught = d["topic"], d["taught"]
+    unread = f"; {d['damaged_rows']} damaged line(s) not read, see `{H.PROG} doctor`" if d["damaged_rows"] else ""
+    if not d["total"]:
+        return [f"no tutor gaps recorded{' in ' + topic if topic else ''} over {taught} taught concept(s){unread}"]
+    out = []
+    for c in d["concepts"]:
+        out.append(f"{c['topic']} {'(the session)' if c['concept'] == SESSION else c['concept']}: {len(c['gaps'])} gap(s)")
+        out += [f"  {g['date']} {line(g)}" for g in c["gaps"]]
+    n, untaught, whole, said = d["total"], d["untaught"], d["about_session"], d["by_learner"]
+    on = sum(1 for c in d["concepts"] if c["concept"] != SESSION)
+    out.append(f"tutor gaps: {n} on {on} concept(s), {taught} concept(s) taught"
+               + (f" ({untaught} gap(s) on concepts not marked taught)" if untaught else "")
+               + (f"; {whole} about a session" if whole else "")
+               + (f"; {said} raised by the learner, {n - said} found by the tutor" if said else "") + "; by kind: "
+               + ", ".join(f"{k['kind']} {k['n']}" for k in d["kinds"]) + unread)
+    return out
+
+
+def show(cfg, topic=None, as_json=False) -> int:
+    d = show_data(cfg, topic)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(show_lines(d)))
+    return d["code"]
 
 
 def doctor(cfg) -> list:
@@ -172,9 +193,12 @@ def commands(groups) -> None:
     b.add_argument("topic", nargs="?")
     b.add_argument("--review", action="store_true", help="the tutor's review at the close: what to re-read the "
                                                          "session for, today's gaps, and what to ask the learner")
+    b.add_argument("--json", action="store_true", help="print the same view as JSON, for scripts and assistants")
 
     def _gaps(cfg, ns):
         if ns.review and not ns.topic:
             raise UsageError("--review is for one session: give its topic")
-        return review(cfg, ns.topic) if ns.review else show(cfg, ns.topic)
+        if ns.review and ns.json:
+            raise UsageError("--json is for the gaps view; --review prints the tutor's steps")
+        return review(cfg, ns.topic) if ns.review else show(cfg, ns.topic, ns.json)
     b.set_defaults(run=_gaps)

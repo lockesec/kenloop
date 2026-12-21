@@ -1,0 +1,16 @@
+{
+ "schema": 2,
+ "generated": "2030-01-13",
+ "inputs": "ef231dd37218ca46",
+ "roles_analyzed": 1,
+ "roles_unchecked": [],
+ "roles_damaged": [],
+ "unread": {
+  "roles": 0,
+  "lines": 0,
+  "unread": 0,
+  "unmeasured": 0
+ },
+ "quick_wins": [],
+ "buckets": []
+}

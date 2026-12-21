@@ -37,7 +37,7 @@ def test_a_damaged_topic_json_still_gives_the_full_rule_table(cfg, home, capsys)
     L.plan(cfg, "t")
     (home / "topics" / "t" / "topic.json").write_text("[1,2]")
     ev = loop.evaluate(cfg)
-    assert len(ev) == len(loop.RULES) and next(e for e in ev if e["status"] == "fired")["rule"] == "integrity"
+    assert len(ev) == len(loop.ordered_rules()) and next(e for e in ev if e["status"] == "fired")["rule"] == "integrity"
 
 
 def test_the_acronym_bucket_never_drives_rule_7(cfg, home):

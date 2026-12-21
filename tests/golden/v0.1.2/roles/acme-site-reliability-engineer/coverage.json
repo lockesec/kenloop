@@ -1,0 +1,35 @@
+{
+ "schema": 2,
+ "present": [
+  "kubernetes"
+ ],
+ "equiv": [],
+ "missing": [],
+ "covered": 1,
+ "denom": 1,
+ "pct": 100.0,
+ "acronyms_set_aside": [],
+ "sections": {
+  "found": false,
+  "required": null,
+  "preferred": null,
+  "responsibilities": null
+ },
+ "term_sections": {
+  "kubernetes": "none"
+ },
+ "parts": {
+  "none": [
+   "We need Python, Linux and Kubernetes."
+  ]
+ },
+ "years": [],
+ "unread": {
+  "lines": 0,
+  "matched": 0,
+  "unread": []
+ },
+ "generated": "2030-01-13",
+ "resume": "resumes/resume.md",
+ "inputs": "1670d4807f3eb9bc"
+}

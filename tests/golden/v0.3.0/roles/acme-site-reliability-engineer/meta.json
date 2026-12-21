@@ -1,0 +1,22 @@
+{
+ "company": "Acme",
+ "role": "Site reliability engineer",
+ "board": "manual",
+ "org": "",
+ "job_id": "",
+ "source_url": "",
+ "location": "",
+ "salary": "",
+ "jd_sha": "bd793ff88677fefc",
+ "status": "found",
+ "fit_score": null,
+ "found": "2030-01-13",
+ "applied": "",
+ "deadline": "",
+ "history": [
+  "2030-01-13 intake (found)"
+ ],
+ "outcome": {},
+ "coverage_pct": 100,
+ "coverage_resume": "resumes/resume.md"
+}

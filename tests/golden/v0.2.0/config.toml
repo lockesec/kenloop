@@ -1,0 +1,50 @@
+# kenloop settings. Every key is optional.
+
+[profile]
+# name = "Your Name"
+# resume = "resumes/resume.md"
+# email = ""; phone = ""; location = ""   # `jobs email` signs with these and name
+# stories = "stories.md"        # `jobs prep`: one `### Title` per story, matched to a posting's terms
+
+[build]                         # `jobs build`: LaTeX resumes to PDF (needs tectonic and poppler)
+# pdf_root = "pdf"              # sent/ ready/ old/<slug>, by whether the employer has the PDFs
+
+[ats]
+packs = ["web"]                 # keyword packs, in order (shipped: see the package's lexicons/)
+# user_lexicon = "lexicons/mine.toml"
+# do_not_claim = ["some-term"]  # never counted as held, flagged if a resume states it
+# [ats.equivalence]             # posting term = a term you hold that covers it
+# "openapi" = "rest"
+
+[gap]
+ignore = []                     # terms that are never gaps for you
+# group gap terms into study plans; the rest land in "Unmapped: <category>"
+bucket = [
+  # {name = "Web security", match = ["oauth", "cors", "substr:tls"], action = "what to study"},
+]
+
+[demand]
+half_life_days = 60
+probe_bonus = 2.0
+
+[next]
+# drop = false                 # true: a fit under the bar drops the role (status passed), and `jobs score` must say why
+bar = 4.0
+deadline_days = 3
+min_bucket_demand = 2.0
+
+[sources]
+targets = []                    # e.g. {board = "greenhouse", org = "examplecorp"}
+# Workday also needs the career site: {board = "workday", org = "acme",
+#   host = "acme.wd1.myworkdayjobs.com", site = "External"}
+
+[digest]                        # `jobs digest`: sort every board's postings into buckets
+# families = [                  # a posting's title picks its family (first match wins)
+#   {name = "Security operations", match = ["soc", "incident response", "detection"], prefer = true},
+#   {name = "Security engineering", match = ["security engineer"], prefer = true},
+#   {name = "Threat intelligence", match = ["threat intel", "threat research"]},
+# ]
+# near = ["austin", "texas"]    # a non-remote posting fits when its location holds one of these
+# search = ["security"]         # Workday is searched server side, once per word
+# fresh_days = 14               # older postings outside "apply first" are counted, not listed
+# place_order = ["austin", "remote", "texas"]   # optional: ranks the "Start here" picks by place

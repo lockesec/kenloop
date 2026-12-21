@@ -118,6 +118,6 @@ def test_the_documented_pack_counts_are_the_real_ones():
     d = tomllib.loads((PACKAGE_LEXICONS / "security.toml").read_text())
     terms, aliases = sum(len(v) for v in d["categories"].values()), len(d["aliases"])
     root = Path(__file__).resolve().parents[1]
-    for doc in ("docs/commands.md", "CHANGELOG.md"):
+    for doc in ("docs/jobs.md", "CHANGELOG.md"):
         m = re.search(r"(\d+) terms,? (?:with )?(\d+) aliases", (root / doc).read_text())
         assert m and (int(m.group(1)), int(m.group(2))) == (terms, aliases), doc

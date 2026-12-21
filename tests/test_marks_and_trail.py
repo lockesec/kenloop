@@ -8,7 +8,7 @@ from kenloop.core import learn as L
 from kenloop.core import marks as M
 from kenloop.core.errors import NotEvaluable, UsageError
 
-from conftest import run
+from conftest import at, make_topic, run, session
 
 
 @pytest.fixture
@@ -80,16 +80,14 @@ def test_the_trail_goes_down_comes_back_and_shows_in_the_session(topic, home, ca
     run(home, "trail")
     out = capsys.readouterr().out
     assert out.index("sums:one") < out.index("sums:two") and "needed for one" in out
-    run(home, "session", "maths")
-    assert "maths/sums:one > maths/sums:two" in capsys.readouterr().out
+    assert [s["concept"] for s in session(home, capsys, "maths")[1]["trail"]] == ["sums:one", "sums:two"]
     run(home, "trail", "--back")
     assert "back to maths/sums:one" in capsys.readouterr().out
     run(home, "trail", "--back")
     assert "trail is empty" in capsys.readouterr().out
     with pytest.raises(UsageError):
         M.back(topic)
-    run(home, "session", "maths")
-    assert "trail:" not in capsys.readouterr().out
+    assert session(home, capsys, "maths")[1]["trail"] == []
 
 
 def test_a_damaged_trail_cannot_be_read_in_part(topic, home):
@@ -139,9 +137,8 @@ def test_damaged_marks_are_named_by_doctor_and_next_and_steer_nothing(topic, hom
     code, _ = run(home, "next", "--topic", "maths")
     out = capsys.readouterr().out
     assert "you marked it problem" not in out and "validate" in out
-    run(home, "session", "maths")
-    out = capsys.readouterr().out
-    assert "you marked as a problem" not in out and "DAMAGED" in out
+    code, d = session(home, capsys, "maths")
+    assert code == 2 and d["marked_problems"] == [] and d["marks_damaged"]
     assert run(home, "doctor")[0] != 0
     assert "marks.jsonl" in capsys.readouterr().out
     assert run(home, "validate", "maths")[0] != 0
@@ -173,22 +170,24 @@ def test_the_trail_names_a_renamed_concept(topic, home, capsys):
     capsys.readouterr()
     run(home, "trail")
     assert "maths/sums:uno" in capsys.readouterr().out
-    run(home, "session", "maths")
-    assert "maths/sums:uno > maths/sums:two" in capsys.readouterr().out
+    assert [s["concept"] for s in session(home, capsys, "maths")[1]["trail"]] == ["sums:uno", "sums:two"]
     run(home, "trail", "--back")
     assert "back to maths/sums:uno" in capsys.readouterr().out
 
 
 def test_a_damaged_trail_does_not_stop_a_session_and_doctor_names_it(topic, home, capsys):
     (home / "trail.jsonl").write_text("{torn\n")
-    code, _ = run(home, "session", "maths")
-    assert code == 0 and "DAMAGED" in capsys.readouterr().out
+    code, d = session(home, capsys, "maths")
+    assert code == 2 and "trail" in d["trail_damaged"] and d["trail"] == []      # shown, and said
     assert run(home, "doctor")[0] != 0
     assert "trail.jsonl" in capsys.readouterr().out
 
 
 def test_a_why_cannot_drive_the_terminal(topic, home, capsys):
-    run(home, "trail", "maths", "one", "--why", "x\x1b[2Jy\nz")
+    assert run(home, "trail", "maths", "one", "--why", "x\x1b[2Jy")[0] == 64     # refused at the door
+    assert run(home, "trail", "maths", "one", "--why", "placeholder")[0] == 0
+    p = home / "trail.jsonl"                    # an older ken, or a hand edit, stored it raw
+    p.write_text(p.read_text().replace("placeholder", "x\\u001b[2Jy\\nz"))
     capsys.readouterr()
     run(home, "trail")
     out = capsys.readouterr().out
@@ -223,15 +222,6 @@ def test_a_solid_prediction_is_wrong_when_a_miss_overrules_the_mark(topic, home,
     assert "1 made, 1 marked since, 0/1 right" in capsys.readouterr().out
 
 
-def test_a_later_success_lifts_the_overrule(topic, home, monkeypatch):
-    run(home, "mark", "maths", "one", "solid")
-    run(home, "record", "maths", "one", "miss")
-    assert "sums:one" in M.overruled(topic, "maths")
-    monkeypatch.setenv("KENLOOP_TODAY", "2030-03-22")
-    run(home, "record", "maths", "one", "ok")
-    assert M.overruled(topic, "maths") == {}
-
-
 def test_massed_practice_does_not_overrule_a_solid_mark(topic, home):
     run(home, "mark", "maths", "one", "solid")
     assert run(home, "record", "maths", "one", "miss", "--mode", "learn")[0] == 0
@@ -262,3 +252,51 @@ def test_a_failed_graded_dialogue_overrules_a_solid_mark(topic, home, capsys):
     run(home, "record", "maths", "one", "ok", "--mode", "dialogue", "--grader", "tester",
         "--rubric", "chain=2,limits=2,question=2")
     assert M.overruled(topic, "maths") == {}
+
+
+# --- overruled marks read by day; a mark moves with its concept --------------------------------------
+
+def test_a_guess_or_a_repeat_does_not_lift_an_overruled_solid_mark(cfg, home, monkeypatch):
+    """Marks.overruled let a guessed or looked-up ok, or a same-day repeat, lift the miss that
+    outweighed a solid mark, and read rows in file order rather than by day."""
+    from kenloop.core import marks as M
+    make_topic(cfg, home, "k", ["a :: Alpha :: x"])
+    at(monkeypatch, "2030-01-01")
+    M.mark(cfg, "k", "a:alpha", "solid")
+    at(monkeypatch, "2030-01-02")
+    L.record(cfg, "k", "a:alpha", "miss", quiet=True)
+    L.record(cfg, "k", "a:alpha", "ok", quiet=True)                     # same-day repeat
+    assert M.overruled(cfg, "k") == {"a:alpha": "2030-01-02"}
+    at(monkeypatch, "2030-01-03")
+    L.record(cfg, "k", "a:alpha", "ok", guess=True, quiet=True)
+    assert M.overruled(cfg, "k") == {"a:alpha": "2030-01-02"}
+    at(monkeypatch, "2030-01-04")
+    L.record(cfg, "k", "a:alpha", "ok", lookup=True, quiet=True)
+    assert "a:alpha" in M.overruled(cfg, "k")
+    at(monkeypatch, "2030-01-05")
+    L.record(cfg, "k", "a:alpha", "ok", quiet=True)
+    assert M.overruled(cfg, "k") == {}
+
+
+def test_overruled_reads_the_log_by_day(cfg, home, monkeypatch):
+    from kenloop.core import marks as M
+    make_topic(cfg, home, "k", ["a :: Alpha :: x"])
+    at(monkeypatch, "2030-01-01")
+    M.mark(cfg, "k", "a:alpha", "solid")
+    log = home / "topics" / "k" / "log.jsonl"
+    log.write_text('{"date": "2030-01-05", "concept": "a:alpha", "correct": true, "result": "ok"}\n'
+                   '{"date": "2030-01-03", "concept": "a:alpha", "correct": false, "result": "miss"}\n')
+    at(monkeypatch, "2030-01-06")
+    assert M.overruled(cfg, "k") == {}          # the success on the 5th came after the miss on the 3rd
+
+
+def test_a_mark_goes_with_its_concept_when_it_moves(cfg, home):
+    """Marks.dated followed renames but not moves: the mark stayed behind under a dead id."""
+    from kenloop.core import marks as M
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    make_topic(cfg, home, "sec", ["c :: three :: z"])
+    M.mark(cfg, "net", "a:one", "problem")
+    assert run(home, "move", "net", "a:one", "sec")[0] == 0
+    assert M.current(cfg, "net") == {}
+    assert M.current(cfg, "sec") == {"a:one": "problem"}
+

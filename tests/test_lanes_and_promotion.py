@@ -8,7 +8,7 @@ from kenloop.career import promote as PR
 from kenloop.core import learn as L
 from kenloop.core.errors import NotEvaluable, UsageError
 
-from conftest import run
+from conftest import make_topic, run
 
 CAREER = "# C\n\n## Concepts\n- net :: TLS handshakes :: how tls agrees on keys\n"
 INTEREST = ("# I\n\n## Concepts\n- math :: TLS by hand :: the tls key exchange worked on paper\n"
@@ -50,9 +50,7 @@ def test_the_interest_lane_switches_the_job_rules_off(two):
 
 
 def test_due_by_lane(two, home, capsys):
-    run(home, "due", "--lane", "interest")
-    out = capsys.readouterr().out
-    assert "fun:" in out and "job:" not in out
+    assert [t["topic"] for t in L.due_data(two, lane="interest")["topics"]] == ["fun"]
     with pytest.raises(UsageError, match="not both"):
         L.due(two, "fun", lane="career")
 
@@ -113,3 +111,17 @@ def test_a_question_with_no_ladder_is_the_interest_lanes(two, home):
     run(home, "ask", "why is lithium the best metal for batteries?")
     assert _rule(two, "question", "interest")["status"] == "fired"
     assert _rule(two, "question", "career")["status"] == "not fired"
+
+
+# --- a promotion follows a rename --------------------------------------------------------------------
+
+def test_a_promotion_follows_a_rename(cfg, home):
+    """Promotions.jsonl kept the old id: a renamed interest concept silently lost its promotion."""
+    from kenloop.career import promote as PM
+    make_topic(cfg, home, "fun", ["a :: one :: x"])
+    (home / "topics" / "fun" / "promotions.jsonl").write_text(
+        '{"date": "2030-01-01", "event": "promote", "concept": "a:one", "why": "w", "terms": ["x"]}\n')
+    (home / "topics" / "fun" / "syllabus.md").write_text("## Concepts\n- a :: uno :: x\n")
+    assert run(home, "rename", "fun", "a:one", "a:uno")[0] == 0
+    assert PM.promoted(cfg, "fun") == {"a:uno"}
+

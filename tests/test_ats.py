@@ -135,3 +135,26 @@ def test_real_acronyms_still_count_beside_the_junk(cfg):
 def test_a_two_letter_acronym_beside_a_known_skill_on_its_line_still_counts(cfg):
     assert "ES" in ats.extract("Requirements\n- Docker ES administration\n", lex(cfg))
     assert "ES" not in ats.extract("Requirements\n- ES administration\n", lex(cfg))
+
+
+# --- coverage through do-not-claim anchors and merged or-groups --------------------------------------
+
+def test_an_equivalent_never_covers_through_a_do_not_claim_anchor(cfg):
+    from kenloop.career import ats
+    cfg.equivalence = {"openapi": "rest"}
+    cfg.do_not_claim = {"rest"}
+    rep = ats.coverage("Document REST with OpenAPI", "Built REST services", "## Held\n- REST services", cfg,
+                       ats.load_lexicon(cfg))
+    assert rep["equiv"] == []
+
+
+def test_or_groups_merge_transitively():
+    """Three groups where the third joins the first two left two groups."""
+    from kenloop.career import ats
+
+    class Lex:
+        def forms(self, t):
+            return [t]
+    groups = ats.or_groups("aa or bb; cc or dd; bb or cc", ["aa", "bb", "cc", "dd"], Lex())
+    assert groups == [["aa", "bb", "cc", "dd"]]
+

@@ -95,7 +95,7 @@ def dive(cfg, slug, concept=None, n=8) -> int:
         print(f"  what humanity knows: {c['status']}: {L.STATUSES[c['status']]}")
     if c.get("desc"):
         print(f"  {c['desc']}")
-    if _note(cfg, slug, cid).exists():
+    if L.note_path(cfg, slug, cid).exists():
         print(f"  foundations note: `{H.PROG} foundations {slug} {cid}`")
     print("\n  What to fix (go over these first):")
     active, et, errs = _active(c), L.dominant_etype(c), L.open_errors(c)
@@ -130,14 +130,10 @@ def dive(cfg, slug, concept=None, n=8) -> int:
     return L.log_verdict(cfg, slug)
 
 
-def _note(cfg, slug, cid):
-    return L.tdir(cfg, slug) / "foundations" / (cid.replace(":", "--") + ".md")
-
-
 def foundations(cfg, slug, concept=None, scaffold=False) -> int:
     cons = _concepts(cfg, slug)
     if not concept:
-        have = [cid for cid in sorted(cons) if _note(cfg, slug, cid).exists()]
+        have = [cid for cid in sorted(cons) if L.note_path(cfg, slug, cid).exists()]
         lack = [cid for cid in sorted(cons) if cid not in have]
         print(f"foundations: {slug}, {len(have)}/{len(cons)} concept(s) have a note")
         for cid in have:
@@ -150,7 +146,7 @@ def foundations(cfg, slug, concept=None, scaffold=False) -> int:
             print(f"  scaffold one: `{H.PROG} foundations {slug} CONCEPT --scaffold`")
         return OK
     cid = L.resolve_concept({"concepts": cons}, concept)
-    p = _note(cfg, slug, cid)
+    p = L.note_path(cfg, slug, cid)
     if p.exists():
         print(f"{p.relative_to(cfg.home).as_posix()}\n")
         print(H.read_text(p, "foundations note"), end="")
@@ -175,59 +171,66 @@ def _split_scope(cons) -> tuple:
     return exam, {k: c for k, c in cons.items() if k not in exam}
 
 
-def _coverage_lines(exam) -> list:
+def _coverage(exam) -> dict:
     """Per domain: exam-scope concepts with any recorded attempt / all of them. A domain with
-    none reads UNMEASURED, never as weak: absence is not a measurement."""
+    none is UNMEASURED, never weak: absence is not a measurement."""
     by_dom: dict = {}
     for c in exam.values():
         d = by_dom.setdefault(c.get("domain", "") or "-", [0, 0])
         d[1] += 1
         d[0] += 1 if c.get("attempts", 0) else 0
-    total = sum(v[0] for v in by_dom.values())
-    out = [f"  exam coverage: {total}/{len(exam)} exam-scope concept(s) have any recorded answer"]
-    for d in sorted(by_dom):
-        got, n = by_dom[d]
-        out.append(f"    {d:<24} {got}/{n}" + ("  UNMEASURED" if not got else ""))
+    return {"answered": sum(v[0] for v in by_dom.values()), "total": len(exam),
+            "domains": [{"domain": k, "answered": by_dom[k][0], "total": by_dom[k][1],
+                         "unmeasured": not by_dom[k][0]} for k in sorted(by_dom)]}
+
+
+def _coverage_lines(cov) -> list:
+    out = [f"  exam coverage: {cov['answered']}/{cov['total']} exam-scope concept(s) have any recorded answer"]
+    for d in cov["domains"]:
+        out.append(f"    {d['domain']:<24} {d['answered']}/{d['total']}" + ("  UNMEASURED" if d["unmeasured"] else ""))
     return out
 
 
-def mastery(cfg, slug) -> int:
+def _blind_spot(qt) -> str | None:
+    """The question type clearly below all the others together: their 95% ranges do not meet. A lower
+    count alone is noise at a handful of answers, so it names nothing."""
+    from .reviews import wilson
+    asked = {k: v for k, v in qt.items() if v[1]}
+    if len(asked) < 2:
+        return None
+    k = min(asked, key=lambda x: asked[x][0] / asked[x][1])
+    rest = [v for x, v in asked.items() if x != k]
+    lo = wilson(sum(v[0] for v in rest), sum(v[1] for v in rest))[0]
+    return k if wilson(asked[k][0], asked[k][1])[1] < lo else None
+
+
+def mastery_data(cfg, slug) -> dict:
+    """What `ken mastery` shows, as data (`--json` prints it; the text view renders it)."""
     cons = _concepts(cfg, slug)
     exam, depth = _split_scope(cons)
     counts = _counts(exam)
-    title = L.load_config(cfg, slug).get("title", slug)
-    print(f"{title}: {counts['mastered']}/{len(exam)} mastered   "
-          + "  ".join(f"{k} {counts[k]}" for k in ORDER)
-          + (f"   (+{len(depth)} depth-scope concept(s), listed apart, not counted)" if depth else ""))
-    if depth:
-        print("\n".join(_coverage_lines(exam)))
     bank = L.load_bank(cfg, slug)
-    deeper = {}                       # answers the tutor asked deeper than the line's setting
+    deeper: dict = {}                 # answers the tutor asked deeper than the line's setting
     for r in L.history(cfg, slug)[0]:
         if r.get("above_setting"):
             deeper[r["concept"]] = deeper.get(r["concept"], 0) + 1
-    rows = [(cid, c, "") for cid, c in exam.items()] + [(cid, c, "depth") for cid, c in depth.items()]
-    for cid, c, tag in sorted(rows, key=lambda r: (r[2], ORDER.index(L.badge(r[1])), r[0])):
-        line = f"  {(tag or L.badge(c)):<8} {cid:<40} {c.get('correct', 0)}/{c.get('attempts', 0)}"
-        if tag:
-            line += f"  ({L.badge(c)})"
+    concepts = []
+    rows = [(cid, c, "exam") for cid, c in exam.items()] + [(cid, c, "depth") for cid, c in depth.items()]
+    for cid, c, scope in sorted(rows, key=lambda r: (r[2] == "depth", ORDER.index(L.badge(r[1])), r[0])):
+        badge = L.badge(c)
         active = _active(c)
-        if active:
-            line += f"  recurring x{active[0][1]}: {active[0][0][:44]}"
-        elif c.get("errors"):
-            line += f"  last miss: {c['errors'][-1][:44]}"
-        if L.badge(c) == "mastered" and not L.breadth_ok(c):
-            line += "  (breadth not tested)"
-        if c.get("repeats"):
-            line += f"  ({c['repeats']} same-day repeat(s): counted, no credit)"
-        if deeper.get(cid):
-            line += f"  ({deeper[cid]} answer(s) asked deeper than the line's depth setting: the tutor's call)"
-        if L.badge(c) in ("good", "mastered") and not bank.get(cid):
-            line += "  (no banked question: the credit rests on answers graded off the record)"
         r = HT.recall_now(cfg, slug, cid)[0] if not (c.get("reteach") or c.get("retaught")) else None
-        if r is not None and L.badge(c) != "new":
-            line += f"  recall now {HT.pct(r)}% ({HT.band(r)})" + (": re-check it" if HT.band(r) == "faded" else "")
-        print(line)
+        concepts.append({
+            "concept": cid, "scope": scope, "badge": badge,
+            "correct": c.get("correct", 0), "attempts": c.get("attempts", 0),
+            "recurring": {"note": active[0][0], "times": active[0][1]} if active else None,
+            "last_miss": c["errors"][-1] if c.get("errors") and not active else None,
+            "breadth_untested": badge == "mastered" and not L.breadth_ok(c),
+            "same_day_repeats": c.get("repeats", 0),
+            "asked_deeper": deeper.get(cid, 0),
+            "unbanked_credit": badge in ("good", "mastered") and not bank.get(cid),
+            "recall": ({"pct": HT.pct(r), "band": HT.band(r)} if r is not None and badge != "new" else None),
+        })
 
     def total(field, a="attempts", b="correct"):
         agg: dict = {}
@@ -238,56 +241,139 @@ def mastery(cfg, slug) -> int:
                 x[1] += v.get(a, 0)
         return agg
 
-    cal = total("by_conf")
-    if cal:
-        print("\n  calibration (stated vs right): "
-              + "  ".join(f"{k} {cal[k][0]}/{cal[k][1]}" for k in L.CONFIDENCE if k in cal)
-              + f"; detail: `{H.PROG} calibration {slug}`")
-    rsn = total("by_reasoning", "probed", "points")
-    if rsn:
-        means = {k: v[0] / v[1] for k, v in rsn.items() if v[1]}
-        weak = min(means, key=lambda k: (means[k], k))
-        print("  reasoning (dialogues, mean of 2): "
-              + "  ".join(f"{k} {means[k]:.1f} (n={rsn[k][1]})" for k in L.REASONING_MOVES if k in means)
-              + f"; weakest: {weak}")
-    qt = total("by_type")
-    if qt:
-        rates = {k: v[0] / v[1] for k, v in qt.items() if v[1]}
-        print("  by question type: " + "  ".join(f"{k} {qt[k][0]}/{qt[k][1]}" for k in L.QTYPES if k in qt)
-              + (f"; blind spot: {min(rates, key=rates.get)}" if len(rates) > 1 else ""))
-    return L.log_verdict(cfg, slug)
+    cal, rsn, qt = total("by_conf"), total("by_reasoning", "probed", "points"), total("by_type")
+    means = {k: v[0] / v[1] for k, v in rsn.items() if v[1]}
+    return {
+        "topic": slug, "title": L.load_config(cfg, slug).get("title", slug),
+        "exam_scope": len(exam), "depth_scope": len(depth),
+        "counts": {k: counts[k] for k in ORDER},
+        "coverage": _coverage(exam) if depth else None,
+        "concepts": concepts,
+        "calibration": {k: {"right": cal[k][0], "stated": cal[k][1]} for k in L.CONFIDENCE if k in cal},
+        "reasoning": {k: {"mean": means[k], "n": rsn[k][1]} for k in L.REASONING_MOVES if k in means},
+        "weakest_move": min(means, key=lambda k: (means[k], k)) if means else None,
+        "by_type": {k: {"right": qt[k][0], "asked": qt[k][1]} for k in L.QTYPES if k in qt},
+        "blind_spot": _blind_spot(qt),
+        "log": (chk := L.log_check(cfg, slug)), "code": chk["code"],
+    }
 
 
-def board(cfg) -> int:
-    tops = L.topics(cfg)
-    if not tops:
-        print(f"no topics yet; `{H.PROG} plan SLUG` starts one")
-        return OK
-    print(f"{'TOPIC':<24}{'OUTLETS':<14}{'MASTERED':<14}{'DUE':<6}BADGES")
-    damaged, due, pct, code = [], {}, {}, OK
-    for t in tops:
+def mastery(cfg, slug, as_json=False) -> int:
+    d = mastery_data(cfg, slug)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join(mastery_lines(d)))
+    L.warn_log(slug, d["log"])
+    return d["code"]
+
+
+def mastery_lines(d) -> list:
+    """The text view of ``mastery_data``; its wording is pinned once, in test_cli_output."""
+    out = []
+    counts = d["counts"]
+    out.append(f"{d['title']}: {counts['mastered']}/{d['exam_scope']} mastered   "
+               + "  ".join(f"{k} {counts[k]}" for k in ORDER)
+               + (f"   (+{d['depth_scope']} depth-scope concept(s), listed apart, not counted)" if d["depth_scope"] else ""))
+    if d["coverage"]:
+        out.extend(_coverage_lines(d["coverage"]))
+    for c in d["concepts"]:
+        depth = c["scope"] == "depth"
+        line = f"  {('depth' if depth else c['badge']):<8} {c['concept']:<40} {c['correct']}/{c['attempts']}"
+        if depth:
+            line += f"  ({c['badge']})"
+        if c["recurring"]:
+            line += f"  recurring x{c['recurring']['times']}: {c['recurring']['note'][:44]}"
+        elif c["last_miss"]:
+            line += f"  last miss: {c['last_miss'][:44]}"
+        if c["breadth_untested"]:
+            line += "  (breadth not tested)"
+        if c["same_day_repeats"]:
+            line += f"  ({c['same_day_repeats']} same-day repeat(s): counted, no credit)"
+        if c["asked_deeper"]:
+            line += f"  ({c['asked_deeper']} answer(s) asked deeper than the line's depth setting: the tutor's call)"
+        if c["unbanked_credit"]:
+            line += "  (no banked question: the credit rests on answers graded off the record)"
+        if c["recall"]:
+            band = c["recall"]["band"]
+            line += f"  recall now {c['recall']['pct']}% ({band})" + (": re-check it" if band == "faded" else "")
+        out.append(line)
+    if d["calibration"]:
+        out.append("")
+        out.append("  calibration (stated vs right): "
+                   + "  ".join(f"{k} {v['right']}/{v['stated']}" for k, v in d["calibration"].items())
+                   + f"; detail: `{H.PROG} calibration {d['topic']}`")
+    if d["reasoning"]:
+        out.append("  reasoning (dialogues, mean of 2): "
+                   + "  ".join(f"{k} {v['mean']:.1f} (n={v['n']})" for k, v in d["reasoning"].items())
+                   + f"; weakest: {d['weakest_move']}")
+    if d["by_type"]:
+        out.append("  by question type: " + "  ".join(f"{k} {v['right']}/{v['asked']}" for k, v in d["by_type"].items())
+                   + (f"; blind spot: {d['blind_spot']}" if d["blind_spot"] else ""))
+    return out
+
+
+def board_data(cfg) -> dict:
+    """Every topic's row: mastery, what is due, and the topics whose record cannot be read."""
+    rows, damaged, code = [], [], OK
+    for t in L.topics(cfg):
         try:
             state = L.load_state(cfg, t)
             cons = state["concepts"]
             conf = L.load_config(cfg, t)
-            due[t] = len(L.due_list(cfg, t))
+            due = len(L.due_list(cfg, t))
         except NotEvaluable as e:
-            damaged.append(f"{t}: {e}")
+            damaged.append({"topic": t, "reason": str(e)})
             continue
-        code = max(code, L.log_verdict(cfg, t, state))
+        chk = L.log_check(cfg, t, state)
+        code = max(code, chk["code"])
         exam, depth = _split_scope(cons)
         counts = _counts(exam)
-        pct[t] = round(100 * counts["mastered"] / len(exam)) if exam else 0
-        kind = ",".join(conf.get("outlets", [])) or "curiosity"
         # graded dialogues never move the badges (quiz credit only), so a strong first day and a
         # struggling one read the same there; their reasoning is what tells them apart
         rm = [sum(m.values()) / len(m) for m in (L.reasoning_means(c) for c in cons.values()) if m]
-        print(f"{t:<24}{kind:<14}{counts['mastered']}/{len(exam)} ({pct[t]}%)".ljust(52)
-              + f"{due[t]:<6}" + " ".join(f"{k} {counts[k]}" for k in ORDER)
-              + (f"  reasoning {sum(rm) / len(rm):.1f}/2 on {len(rm)}" if rm else "")
-              + (f"  +{len(depth)} depth" if depth else "")
-              + (f"  faded {len(gone)} (re-check)" if (gone := HT.faded(cfg, t)) else "")
-              + (f"  [passed {L.off_schedule(cfg, t)}: off the schedule]" if L.off_schedule(cfg, t) else ""))
-    for d in damaged:
-        print(f"NOT EVALUABLE {d}")
-    return max(code, NOT_EVALUABLE) if damaged else code
+        rows.append({
+            "topic": t, "outlets": list(conf.get("outlets", [])),
+            "mastered": counts["mastered"], "exam_scope": len(exam),
+            "pct": round(100 * counts["mastered"] / len(exam)) if exam else 0,
+            "due": due, "counts": {k: counts[k] for k in ORDER},
+            "reasoning": {"mean": sum(rm) / len(rm), "n": len(rm)} if rm else None,
+            "depth_scope": len(depth), "faded": len(HT.faded(cfg, t)),
+            "passed": L.off_schedule(cfg, t) or None,
+            "log": chk,
+        })
+    return {"topics": rows, "damaged": damaged,
+            "code": max(code, NOT_EVALUABLE) if damaged else code}
+
+
+def board_lines(d) -> list:
+    """The text view of ``board_data``; its wording is pinned once, in test_cli_output."""
+    if not d["topics"] and not d["damaged"]:
+        return [f"no topics yet; `{H.PROG} plan SLUG` starts one"]
+    out = [f"{'TOPIC':<24}{'OUTLETS':<14}{'MASTERED':<14}{'DUE':<6}BADGES"]
+    for r in d["topics"]:
+        kind = ",".join(r["outlets"]) or "curiosity"
+        rm = r["reasoning"]
+        out.append(f"{r['topic']:<24}{kind:<14}{r['mastered']}/{r['exam_scope']} ({r['pct']}%)".ljust(52)
+                   + f"{r['due']:<6}" + " ".join(f"{k} {r['counts'][k]}" for k in ORDER)
+                   + (f"  reasoning {rm['mean']:.1f}/2 on {rm['n']}" if rm else "")
+                   + (f"  +{r['depth_scope']} depth" if r["depth_scope"] else "")
+                   + (f"  faded {r['faded']} (re-check)" if r["faded"] else "")
+                   + (f"  [passed {r['passed']}: off the schedule]" if r["passed"] else ""))
+    out.extend(f"NOT EVALUABLE {x['topic']}: {x['reason']}" for x in d["damaged"])
+    return out
+
+
+def board(cfg, as_json=False, more=()) -> int:
+    """`more`: the lines other modules add to the board (kenloop.modules.boards), passed in by the shell."""
+    d = board_data(cfg)
+    if any(x.startswith("NOT EVALUABLE") for x in more):
+        d["code"] = max(d["code"], NOT_EVALUABLE)
+    d["modules"] = list(more)
+    if as_json:
+        H.print_json(d)
+    else:
+        print("\n".join([*board_lines(d), *more]))
+    for t in d["topics"]:
+        L.warn_log(t["topic"], t["log"])
+    return d["code"]

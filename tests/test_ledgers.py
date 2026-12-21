@@ -9,6 +9,10 @@ import pytest
 from kenloop import loop
 from kenloop.core import ledger as LG
 from kenloop.core.errors import NotEvaluable
+from kenloop.core import height as HT
+from kenloop.core import learn as L
+
+from conftest import at, basic_topic, doctor, item, make_topic, run
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "kenloop"
@@ -107,13 +111,14 @@ def test_a_newer_kens_value_is_kept_uncredited_and_never_locks_the_log(tmp_path,
     from kenloop import cli
     h = _skew_home(tmp_path, "hologram")
     capsys.readouterr()
-    assert cli.main(["--home", str(h), "mastery", "t1"]) == 0
+    assert cli.main(["--home", str(h), "mastery", "t1", "--json"]) == 0
     out = capsys.readouterr()
     assert "qtype 'hologram'" in out.err and "newer ken" in out.err
-    assert "net:beta" in out.out and "0/0" in out.out.split("net:beta")[1].splitlines()[0]     # no credit
+    beta = next(c for c in json.loads(out.out)["concepts"] if c["concept"] == "net:beta")
+    assert (beta["correct"], beta["attempts"]) == (0, 0)                                       # no credit
     assert cli.main(["--home", str(h), "record", "t1", "net:beta", "ok"]) == 0                  # not locked
-    assert cli.main(["--home", str(h), "doctor"]) == 1                                           # named, not CLEAN
-    assert "FINDING t1/log.jsonl line 2: qtype 'hologram'" in capsys.readouterr().out
+    code, d = doctor(h, capsys)
+    assert code == 1 and item(d, "newer-value")["text"].startswith("t1/log.jsonl line 2: qtype 'hologram'")
 
 
 @pytest.mark.parametrize("value", ["Holo gram", 7, "OK"])
@@ -136,3 +141,214 @@ def test_the_format_stamp_is_written_once_and_a_newer_one_says_upgrade(tmp_path,
     cli.main(["--home", str(h), "due"])
     assert "written by a newer ken" in capsys.readouterr().err
     assert (h / H.FORMAT_FILE).read_text() == f"{H.FORMAT + 1}\n"          # never lowered
+    assert item(doctor(h, capsys)[1], "newer-format")["format"] == H.FORMAT + 1
+    (h / H.FORMAT_FILE).write_text("2.0\n")                                   # a stamp it cannot read
+    cli.main(["--home", str(h), "due"])
+    assert (h / H.FORMAT_FILE).read_text() == "2.0\n"
+
+
+# --- line separators and CRLF in a ledger ------------------------------------------------------------
+
+@pytest.mark.parametrize("ch", ["\x85", " ", " "])
+def test_a_ledger_row_with_a_unicode_line_separator_reads_back(tmp_path, ch):
+    p = tmp_path / "log.jsonl"
+    LG.append(p, {"a": "x" + ch + "y"})
+    LG.append(p, {"a": "z"})
+    rows, problems = LG.read(p)
+    assert problems == [] and [r["a"] for r in rows] == ["x" + ch + "y", "z"]
+
+
+@pytest.mark.parametrize("ch", [" ", " "])      # \x85 (C1) is refused at the door: test_text
+def test_a_note_with_a_line_separator_does_not_lock_the_log(cfg, home, ch):
+    """The command line refuses it (a value is one line); a row that holds one anyway still reads."""
+    basic_topic(home)
+    assert run(home, "record", "t", "d:a", "ok", "--note", "pasted" + ch + "note")[0] == 64
+    L.record(cfg, "t", "d:a", "ok", note="pasted" + ch + "note", quiet=True)
+    rows, problems = L.read_log(cfg, "t")
+    assert problems == [] and rows[-1]["note"] == "pasted" + ch + "note"
+    assert run(home, "record", "t", "d:b", "ok")[0] == 0
+
+
+def test_a_crlf_file_still_reads(tmp_path):
+    p = tmp_path / "log.jsonl"
+    p.write_bytes(b'{"a": 1}\r\n{"a": 2}\r\n')
+    assert [r["a"] for r in LG.read(p)[0]] == [1, 2]
+
+
+# --- a row from the future is damage, never fresh evidence -------------------------------------------
+
+def test_a_row_dated_after_today_earns_nothing_and_doctor_says_so(cfg, home, monkeypatch, capsys):
+    """Six ok answers recorded while the clock ran ahead read mastered/fresh, doctor CLEAN."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    for d in ("2030-07-01", "2030-07-05", "2030-07-20"):
+        at(monkeypatch, d)
+        L.record(cfg, "t", "d:c", "ok", quiet=True)
+    at(monkeypatch, "2030-03-20")                         # the clock put right
+    assert run(home, "rebuild", "t", "--skip-damaged")[0] == 0
+    assert L.load_state(cfg, "t")["concepts"]["d:c"].get("streak", 0) == 0
+    code, out = run(home, "doctor", capsys=capsys)
+    assert code == 2 and "after today" in out.out and "CLEAN" not in out.out
+    code, out = run(home, "validate", capsys=capsys)
+    assert code == 2
+
+
+def test_recall_with_a_last_review_after_today_is_unmeasured_not_fresh(cfg, home, monkeypatch):
+    """With the clock before the last review, every concept read fresh 100%."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    L.record(cfg, "t", "d:c", "ok", quiet=True)
+    at(monkeypatch, "2030-03-01")
+    assert HT.recall_now(cfg, "t", "d:c") == (None, "")
+
+
+# --- ledger durability, locking, newer rows and who reads the log raw --------------------------------
+
+def test_only_the_integrity_verbs_read_a_log_raw():
+    """Every other reader goes through learn.history (renames, moves, regrades)."""
+    import ast
+    from pathlib import Path
+
+    import kenloop
+    root = Path(kenloop.__file__).parent
+    # per function, never per file: a new function in integrity reading raw must be named here
+    allowed = {("core/learn.py", "history"),
+               ("core/learn.py", "newer_rows"),       # a newer ken's rows, as written: counted, never credited
+               ("core/integrity.py", "move"),          # copies the rows as written to the other topic
+               ("core/integrity.py", "problems"),      # a transcript is checked on the row as written
+               ("core/integrity.py", "validate")}      # reads only the damaged lines
+    bad = []
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root).as_posix()
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "read_log":
+                    if (rel, fn.name) not in allowed:
+                        bad.append(f"{rel}:{n.lineno} in {fn.name}")
+    assert not bad, f"raw log reads outside learn.history / integrity: {sorted(set(bad))}"
+
+
+def test_an_append_after_a_line_with_no_newline_keeps_both_rows(tmp_path):
+    """A hand edit left the last line without a newline; the next append joined it and both
+    rows read as one damaged line."""
+    import json
+    from kenloop.core import ledger as LG
+    p = tmp_path / "x.jsonl"
+    p.write_text(json.dumps({"date": "2020-01-01", "a": 1}))           # no trailing newline
+    LG.append(p, {"date": "2020-01-02", "a": 2})
+    rows, problems = LG.read(p)
+    assert problems == [] and [r["a"] for r in rows] == [1, 2]
+
+
+def test_a_row_dated_tomorrow_is_read_but_earns_nothing_until_its_day(cfg, home, monkeypatch, capsys):
+    """One day of grace for two clocks, NO credit until the date arrives."""
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    at(monkeypatch, "2030-03-06")
+    L.record(cfg, "t", "d:c", "ok", quiet=True)                         # another machine, a day ahead
+    at(monkeypatch, "2030-03-05")
+    rows, problems = L.read_log(cfg, "t")
+    assert problems == [] and len(rows) == 1                            # read, not damage
+    assert L.history(cfg, "t")[0] == []                                 # but no credit today
+    assert run(home, "rebuild", "t")[0] == 0
+    assert not L.load_state(cfg, "t")["concepts"]["d:c"].get("attempts")
+    at(monkeypatch, "2030-03-06")
+    assert run(home, "rebuild", "t")[0] == 0
+    assert L.load_state(cfg, "t")["concepts"]["d:c"]["attempts"] == 1
+    at(monkeypatch, "2030-03-04")                                       # two days ahead: damage, as before
+    assert "more than a day after today" in L.read_log(cfg, "t")[1][0]
+
+
+def test_the_writer_gets_no_grace(tmp_path, monkeypatch):
+    import pytest
+    from kenloop.core import ledger as LG
+    at(monkeypatch, "2030-03-05")
+    with pytest.raises(ValueError, match="after today"):
+        LG.append(tmp_path / "x.jsonl", {"date": "2030-03-06"})
+
+
+def test_a_second_command_in_the_same_home_waits_then_refuses(cfg, home, monkeypatch, capsys):
+    """The CLI and ken-mcp could each read, decide and write concepts.json at once."""
+    import pytest
+    fcntl = pytest.importorskip("fcntl")
+    import os
+    make_topic(cfg, home, "t", ["d :: c :: x"])
+    monkeypatch.setenv("KENLOOP_LOCK_WAIT", "0.2")
+    fd = os.open(home, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)                                  # someone else's command
+        code, out = run(home, "record", "t", "d:c", "ok", capsys=capsys)
+        assert code == 2 and "still running" in out.err
+        assert L.read_log(cfg, "t")[0] == []                            # nothing written
+    finally:
+        os.close(fd)
+    assert run(home, "record", "t", "d:c", "ok", capsys=capsys)[0] == 0
+
+
+def test_two_processes_recording_at_once_leave_no_drift(cfg, home, tmp_path):
+    """The lock's point, end to end: two real `ken` processes appending to one topic at the same
+    moment leave a log and a concepts.json that agree."""
+    import subprocess
+    import sys
+    make_topic(cfg, home, "t", [f"d :: c{i} :: x" for i in range(8)])
+    env = {**__import__("os").environ, "KENLOOP_HOME": str(home), "KENLOOP_TODAY": "2030-03-05",
+           "PYTHONPATH": str(__import__("pathlib").Path(L.__file__).parents[2])}
+    procs = [subprocess.Popen([sys.executable, "-m", "kenloop", "record", "t", f"d:c{i}", "ok"], env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for i in range(8)]
+    errs = [p.communicate(timeout=60)[1].decode() for p in procs]
+    assert all(p.returncode == 0 for p in procs), errs
+    assert len(L.read_log(cfg, "t")[0]) == 8
+    assert L.audit(cfg, "t") == ([], [])
+
+
+def _newer_middle(cfg, home, monkeypatch):
+    """Three same-day ok answers on a:one; the middle one written by a newer ken (mode 'oral')."""
+    import json
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    make_topic(cfg, home, "sec", ["c :: three :: z"])
+    at(monkeypatch, "2030-01-01")
+    log = home / "topics" / "net" / "log.jsonl"
+    rows = [{"date": "2030-01-01", "concept": "a:one", "correct": True, "result": "ok", "mode": m}
+            for m in ("practice", "oral", "practice")]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return log
+
+
+def test_a_newer_kens_row_keeps_its_place_when_regrades_are_matched(cfg, home, monkeypatch):
+    """The regrade of 'answer 2 that day' was meant for the newer ken's row; this ken
+    dropped that row and applied the regrade to answer 3."""
+    import json
+    _newer_middle(cfg, home, monkeypatch)
+    (home / "topics" / "net" / "regrades.jsonl").write_text(json.dumps(
+        {"date": "2030-01-01", "concept": "a:one", "on": "2030-01-01", "n": 2, "result": "miss", "was": "ok",
+         "by": "tutor", "why": "oral slip"}) + "\n")
+    rows = L.history(cfg, "net")[0]
+    assert [r["result"] for r in rows] == ["ok", "ok"]          # answers 1 and 3, neither regraded
+
+
+def test_move_refuses_a_concept_with_a_newer_kens_rows(cfg, home, monkeypatch, capsys):
+    """Move copied only the rows this ken reads and hid the newer one behind moves.jsonl."""
+    log = _newer_middle(cfg, home, monkeypatch)
+    before = log.read_text()
+    code, out = run(home, "move", "net", "a:one", "sec", capsys=capsys)
+    assert code == 2 and "newer ken" in out.err
+    assert log.read_text() == before and not (home / "topics" / "net" / "moves.jsonl").exists()
+
+
+def test_doctor_names_the_topic_of_a_newer_row_and_lists_each(cfg, home, monkeypatch, capsys):
+    """The finding said 'log.jsonl line 2' with no topic, and one topic's row hid
+    another's at the same line."""
+    import json
+    _newer_middle(cfg, home, monkeypatch)
+    (home / "topics" / "sec" / "log.jsonl").write_text(
+        json.dumps({"date": "2030-01-01", "concept": "c:three", "correct": True, "result": "ok", "mode": "x"}) + "\n"
+        + json.dumps({"date": "2030-01-01", "concept": "c:three", "correct": True, "result": "ok", "mode": "oral"}) + "\n")
+    newer = [i["text"] for i in doctor(home, capsys)[1]["items"] if i["kind"] == "newer-value"]
+    assert [t.split(":")[0] for t in newer] == ["net/log.jsonl line 2", "sec/log.jsonl line 1", "sec/log.jsonl line 2"]
+
+
+def test_the_assessment_says_how_many_newer_rows_it_left_out(cfg, home, monkeypatch, capsys):
+    from kenloop import certs
+    _newer_middle(cfg, home, monkeypatch)
+    capsys.readouterr()
+    certs.record_assessment(cfg, "net", "Vendor", ["a=50"])
+    assert "1 log row(s) a newer ken wrote are not counted" in capsys.readouterr().out
+

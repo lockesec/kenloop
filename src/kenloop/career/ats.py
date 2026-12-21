@@ -449,7 +449,8 @@ def resume_text(path: Path) -> str:
         raw = re.sub(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(\[[^\]]*\])?\s*\{[^{}]*\}", " ", raw)
         raw = re.sub(r"\n[ \t]*(?=\n)", "\n", raw)                   # a white-space line is a blank line
         raw = re.sub(r"(?<!\n)\n(?!\n)", " ", raw)                     # a single line break is a space in LaTeX
-        raw = re.sub(r"\\\\(\[[^\]\n]{0,200}\])?\*?", "\n", raw)       # two backslashes are a line break, not a command glued to the next word
+        # two backslashes are a line break, not a command glued to the next word
+        raw = re.sub(r"\\\\(\[[^\]\n]{0,200}\])?\*?", "\n", raw)
         # structure is a paragraph break: words in two items, sections or paragraphs are never one phrase
         # a structural command and each of its argument groups stand on lines of their own
         # (\section*{Python} then text reads `Python` alone, not glued to the next word)

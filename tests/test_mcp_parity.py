@@ -40,7 +40,7 @@ def _sub(parser, name):
 def cli_parser_for(tool):
     words = tool[len("ken_"):].split("_")
     p = _sub(cli.build_parser(), words[0])
-    if p is not None and words[0] in ("jobs", "cert") and len(words) > 1:
+    if p is not None and words[0] in ("jobs", "cert", "explore") and len(words) > 1:
         p = _sub(p, "-".join(words[1:]))
     return p
 

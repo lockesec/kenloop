@@ -12,6 +12,8 @@ from kenloop.career import sources, wants
 from kenloop.core.errors import NotEvaluable
 from kenloop.career import config as CC
 
+from conftest import doc_section
+
 
 def cfg_with(home, body):
     (home / "config.toml").write_text('[ats]\npacks = ["web"]\n' + body)
@@ -187,11 +189,13 @@ def test_jobs_wants_reports_each_filter_with_its_unknown_count(home, capsys):
     (home / "config.toml").write_text('[ats]\npacks = ["web"]\n[wants]\nworkplace = ["remote"]\n'
                                       'pay_min = 100000\npay_unknown = "drop"\n')
     capsys.readouterr()
-    assert cli.main(["--home", str(home), "jobs", "wants"]) == 0
-    out = capsys.readouterr().out
-    assert "workplace: 3 pass · 1 fail · 0 unknown of 4 role(s)" in out
-    assert "pay: 2 pass · 1 fail · 1 unknown of 4 role(s)" in out
-    assert "acme-quiet-analyst" in out and "no pay range stated" in out
+    assert cli.main(["--home", str(home), "jobs", "wants", "--json"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["roles"] == 4
+    assert d["filters"] == [{"filter": "workplace", "pass": 3, "fail": 1, "unknown": 0},
+                            {"filter": "pay", "pass": 2, "fail": 1, "unknown": 1}]
+    quiet = next(r for r in d["set_aside"] if r["slug"] == "acme-quiet-analyst")
+    assert "no pay range stated" in quiet["why"]
     # reporting changes nothing: every role is still there
     assert len(list((home / "roles").iterdir())) == 4
 
@@ -479,3 +483,40 @@ def test_digits_in_a_link_or_a_year_span_are_not_pay():
     assert wants.pay_ranges("audit report bias-audit-8-2024.pdf") == []
     assert wants.pay_ranges("from 2019-2024 we grew") == []
     assert [(r["min"], r["max"]) for r in wants.pay_ranges("Salary: $120–150K")] == [(120000, 150000)]
+
+
+# --- a foreign city with a state-like code is not us -------------------------------------------------
+
+def test_a_foreign_city_with_a_state_like_code_is_not_us():
+    from kenloop.career import wants as W
+    for loc in ("Berlin, DE", "Bengaluru, IN", "Tel Aviv, IL", "Remote (DE)"):
+        assert not W._us_evidence({"location": loc}), loc
+    for loc in ("Austin, TX", "Remote - CA", "Wilmington, DE", "Chicago, IL", "MA 02110"):
+        assert W._us_evidence({"location": loc}), loc
+
+
+
+def test_jobs_wants_json_fields_are_documented(home, capsys):
+    import re
+    section = doc_section("jobs wants --json")
+    named = set(re.findall(r"`(\w+)`", section))
+    board_home(home, "")
+    cli.main(["--home", str(home), "jobs", "discover", "--board", "fixture", "--company", "acme", "--intake"])
+    (home / "config.toml").write_text('[ats]\npacks = ["web"]\n[wants]\nworkplace = ["remote"]\n')
+    capsys.readouterr()
+    cli.main(["--home", str(home), "jobs", "wants", "--json"])
+    d = json.loads(capsys.readouterr().out)
+    keys = set(d) | set(d["filters"][0]) | set(d["set_aside"][0])
+    assert keys <= named, f"undocumented: {sorted(keys - named)}"
+    (home / "config.toml").write_text('[ats]\npacks = ["web"]\n')
+    assert cli.main(["--home", str(home), "jobs", "wants", "--json"]) == 2
+    d = json.loads(capsys.readouterr().out)
+    assert d["configured"] is False and d["roles"] is None           # not counted, not "0 roles"
+
+
+def test_jobs_wants_with_no_role_is_not_evaluable(home, capsys):
+    """[wants] set and no role printed nothing and exited 0."""
+    (home / "config.toml").write_text('[wants]\nworkplace = ["remote"]\n')
+    assert cli.main(["--home", str(home), "jobs", "wants", "--json"]) == 2
+    d = json.loads(capsys.readouterr().out)
+    assert (d["roles"], d["code"]) == (0, 2)

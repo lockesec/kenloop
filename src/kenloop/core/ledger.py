@@ -68,6 +68,8 @@ LEDGERS = (
            "before; a tutor row is a proposal until the learner confirms it", strict=True),
     Ledger("proposals.jsonl", "home", "where the tutor proposed to start, its evidence and the learner's verdict "
            "(never evidence)", strict=True),
+    Ledger("curiosity.jsonl", "home", "curiosity conversations (never graded), their what-stuck lines, bridges into "
+           "studied concepts and how each bridge did (the bridge is scored, never you)", strict=True),
     Ledger("trail.jsonl", "home", "the path from what started a study thread: each step down and back", strict=True),
 )
 
@@ -157,6 +159,17 @@ def _not_future(r: dict, grace: int = 0) -> None:
         raise ValueError(f"dated {d}, {'more than a day ' if grace else ''}after today ({H.today().isoformat()}): the "
                          "clock was wrong when it was written, or the row was written by hand; fix the date (it is "
                          "never read as evidence)")
+
+
+def id_clashes(rows, key: str = "id") -> list:
+    """The ids more than one row carries, each as a sentence. Numbered rows are numbered from what one
+    machine can see, so two machines that both append before a merge hand out the same number, and a
+    later row naming it (a score, a decision) could mean either."""
+    seen: dict = {}
+    for r in rows:
+        seen[r[key]] = seen.get(r[key], 0) + 1
+    return [f"{key} {k} is on {n} rows (two machines numbered at once, then merged): give one of them, and the "
+            "rows that name it, a free number by hand" for k, n in seen.items() if n > 1]
 
 
 def declared_strict(name: str) -> bool:

@@ -23,6 +23,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+from ..core import home as H
 from ..core.errors import FINDINGS, NOT_EVALUABLE, OK, NotEvaluable, Refused, UsageError
 from . import ats
 from . import roles as R
@@ -55,13 +56,7 @@ def pdf_root(cfg) -> Path:
     root = raw.get("pdf_root", "pdf")
     if not isinstance(root, str) or not root.strip():
         raise NotEvaluable("config: `build.pdf_root` must be a path string")
-    p = Path(root).expanduser()
-    return p if p.is_absolute() else cfg.home / p
-
-
-def _abs(cfg, rel: str) -> Path:
-    p = Path(rel).expanduser()
-    return p if p.is_absolute() else cfg.home / p
+    return H.home_path(cfg.home, root)
 
 
 def show(cfg, p: Path) -> str:
@@ -80,7 +75,7 @@ def plan_move(cfg, slug: str, meta: dict, status: str):
     cur = meta.get("pdf_dir")
     if not cur:
         return None
-    src = _abs(cfg, cur)
+    src = H.home_path(cfg.home, cur)
     if not src.is_dir():
         return None
     dest = pdf_root(cfg) / bucket(status, bool(meta.get("applied")) or status == "applied") / slug
@@ -231,13 +226,13 @@ def sources(cfg, slug: str, meta: dict, resume=None, cover=None) -> tuple:
         print(f"  resume: {rel} (the one `jobs check` last measured; set the role's `resume` field to choose)")
     if not rel:
         raise UsageError(f"{slug}: no resume named for this role (set its `resume` field, or pass --resume)")
-    rp = _abs(cfg, rel)
+    rp = H.home_path(cfg.home, rel)
     if rp.suffix != ".tex":
         raise UsageError(f"{slug}: build compiles LaTeX; {rel} is not a .tex file")
     if not rp.is_file():
         raise UsageError(f"{slug}: resume {rel} does not exist")
     if cover:
-        cp = _abs(cfg, cover)
+        cp = H.home_path(cfg.home, cover)
         if cp.suffix != ".tex":
             raise UsageError(f"{slug}: build compiles LaTeX; {cover} is not a .tex file")
         if not cp.is_file():
@@ -263,18 +258,19 @@ def build(cfg, slug: str, resume=None, cover=None, outdir=None, run=_run, tool=f
         print(f"{slug}: build NOT EVALUABLE, missing " + ", ".join(f"{n} ({TOOL_HINTS[n]})" for n in missing))
         return NOT_EVALUABLE
     if outdir is not None:
-        out = _abs(cfg, outdir)
+        out = H.home_path(cfg.home, outdir)
     else:
         move = plan_move(cfg, slug, meta, status)
         if move:
             do_move(cfg, meta, move)
-        out = _abs(cfg, meta["pdf_dir"]) if meta.get("pdf_dir") else pdf_root(cfg) / bucket(status, was_sent(meta, status)) / slug
+        out = (H.home_path(cfg.home, meta["pdf_dir"]) if meta.get("pdf_dir")
+               else pdf_root(cfg) / bucket(status, was_sent(meta, status)) / slug)
     out.mkdir(parents=True, exist_ok=True)
     findings = []
-    from . import jobs as J                  # lazy: jobs imports build lazily too
-    reasons, unpinned = J.score_drift(cfg, slug, meta)
+    from . import drift as DR                # the score pin, read from the leaf (was jobs, an import cycle)
+    reasons, unpinned = DR.score_drift(cfg, slug, meta)
     if reasons:                              # the PDFs may be tailored to a job that no longer exists
-        findings.append(f"RESCORE: {'; '.join(reasons)}: {J.rescore_hint(slug)}")
+        findings.append(f"RESCORE: {'; '.join(reasons)}: {DR.rescore_hint(slug)}")
     elif unpinned:
         print(f"  score pin NOT EVALUABLE: {unpinned}")
     for src in [rp] + ([cp] if cp else []):

@@ -34,7 +34,7 @@ def test_the_server_enums_are_kens_own():
     Two modes are left out on purpose: a dialogue is graded by a rubric ken_record does not take, and a
     taught row goes through ken_taught."""
     assert M.MODES == tuple(m for m in L.MODES if m not in ("dialogue", "teach"))
-    assert M.CONFIDENCE == L.CONFIDENCE and M.QTYPES == L.QTYPES
+    assert M.CONFIDENCE == L.CONFIDENCE and M.QTYPES == L.QTYPES and "pbq" in L.QTYPES
     assert M.ETYPES == L.ETYPES and M.DEPTHS == L.DEPTHS
 
 
@@ -195,11 +195,15 @@ def argv_of(monkeypatch, name, **args):
     ("ken_record", {"slug": "t", "concept": "d:a", "result": "partial", "piece": "the mask", "depth": "exam"},
      ["record", "t", "d:a", "partial", "--piece", "the mask", "--depth", "exam"]),
     ("ken_taught", {"slug": "t", "concept": "d:a", "overview": True}, ["taught", "t", "d:a", "--overview"]),
+    # the guess-first step of ken-climb: what was guessed travels with the prediction
+    ("ken_record", {"slug": "t", "concept": "d:a", "result": "miss", "mode": "predict", "before": "it halves"},
+     ["record", "t", "d:a", "miss", "--mode", "predict", "--before", "it halves"]),
     ("ken_talk", {"slug": "t", "protocol": True}, ["talk", "t", "--protocol"]),
     ("ken_talk", {"slug": "t", "concept": "d:a"}, ["talk", "t", "d:a"]),
     ("ken_next", {"lane": "interest"}, ["next", "interest"]),
     ("ken_settings", {"slug": "t", "clear": ["depth", "level"]}, ["settings", "t", "--clear", "depth", "--clear", "level"]),
-    ("ken_settings", {"slug": "t", "clear": "depth", "intent": "pass"}, ["settings", "t", "--intent", "pass", "--clear", "depth"]),
+    ("ken_settings", {"slug": "t", "clear": "depth", "intent": "pass"},
+     ["settings", "t", "--intent", "pass", "--clear", "depth"]),
     ("ken_regrade", {"slug": "t", "concept": "d:alpha", "result": "ok", "why": "only the rule was asked",
                      "by": "learner", "on": "2030-03-19"},
      ["regrade", "t", "d:alpha", "ok", "--why", "only the rule was asked", "--by", "learner", "--on", "2030-03-19"]),
@@ -239,8 +243,31 @@ def test_new_tools_refuse_bad_values_before_ken_runs(monkeypatch, name, args, wh
     assert r["isError"] and why in text(r), text(r)
 
 
+def test_every_advertised_argument_says_what_it_means():
+    """A model fills arguments from the schema alone: a bare `"depth": {"enum": [...]}` or `"before":
+    {"type": "string"}` says nothing about what to put there."""
+    missing = [f"{name}.{k}" for name, (_b, _d, schema) in M.TOOLS.items()
+               for k, v in schema["properties"].items() if not v.get("description")]
+    assert not missing, missing
+
+
+def _doc_rows(text):
+    import re
+    return dict(re.findall(r"^\| `(ken_[a-z_]+)` \| (.*) \|$", text, re.M))
+
+
+def test_the_docs_list_every_tool_with_the_description_the_server_gives():
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "mcp.md").read_text(encoding="utf-8")
+    assert _doc_rows(doc) == {n: d for n, (_b, d, _s) in M.TOOLS.items()}
+
+
+def test_the_doc_row_check_can_fail():
+    assert _doc_rows("| `ken_next` | old words |\n") == {"ken_next": "old words"}
+    assert _doc_rows("| `ken_next` | old words |\n") != {n: d for n, (_b, d, _s) in M.TOOLS.items()}
+
+
 def test_every_topic_argument_is_named_slug():
-    """Row 67b: ken_next alone took `topic`, and two first calls were refused on it."""
+    """ken_next alone took `topic`, and two first calls were refused on it."""
     for name, (_b, _d, schema) in M.TOOLS.items():
         if name == "ken_focus":
             continue                                                     # a target, not only a topic
@@ -324,3 +351,22 @@ def test_the_installed_server_runs_ken_with_nothing_on_path(live, tmp_path):
                         capture_output=True, env=env, timeout=60)
     reply = json.loads(cp.stdout.decode().splitlines()[1])["result"]
     assert "no `ken` beside this server" not in text(reply) and not text(reply).startswith("NOT EVALUABLE: no")
+
+
+
+
+def test_a_json_document_over_the_limit_is_refused_not_cut(monkeypatch):
+    """The 24 KiB clip cut a --json document in half: it no longer parsed."""
+    monkeypatch.setattr(M, "MAX_OUTPUT", 1024)
+    doc = ('{"rows": [' + ",".join(['"x"'] * 600) + "]}").encode()
+    assert len(doc) > 1024
+    assert M._clip(doc).startswith('{"rows"')                    # text is cut, and says so
+    whole = M._clip(doc, whole=True)
+    assert whole.startswith("[the JSON document is") and "rows" not in whole
+
+
+def test_ken_gaps_refuses_review_with_json_before_ken_runs():
+    """ken refuses `gaps --review --json` (64); the tool passed the pair through to it."""
+    with pytest.raises(M.Refused, match="not both"):
+        M.b_gaps({"review": True, "json": True})
+    assert M.b_gaps({"json": True}) == ["gaps", "--json"]

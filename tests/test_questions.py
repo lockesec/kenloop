@@ -6,7 +6,7 @@ from kenloop.core import learn as L
 from kenloop.core import questions as Q
 from kenloop.core.errors import NOT_EVALUABLE, UsageError
 
-from conftest import run
+from conftest import doctor, item, run
 
 SYLLABUS = """# Black holes
 
@@ -77,8 +77,8 @@ def test_a_damaged_line_is_reported_by_ask_validate_and_doctor(cfg, home, bh, ca
     assert len(Q.read(cfg)[0]) == 1                                        # nothing appended
     code, out = run(home, "validate", capsys=capsys)
     assert code == NOT_EVALUABLE and "asks.jsonl line 2" in out.out
-    code, out = run(home, "doctor", capsys=capsys)
-    assert code == NOT_EVALUABLE and "asks.jsonl line 2" in out.out
+    code, d = doctor(home, capsys)
+    assert code == NOT_EVALUABLE and "asks.jsonl line 2" in item(d, "questions")["text"]
 
 
 def test_init_merges_the_questions_file_by_union(home):

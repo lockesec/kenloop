@@ -253,7 +253,8 @@ _WRAP_HYPHENS = "-\u2010\u2011\ufe63\uff0d"
 _WRAP_JUNK = "(?:" + _HSPACE + "|" + _STRIP_FIRST.pattern + ")*"
 _JOIN_WRAP = re.compile("(?<=\\S)(?:" + _STRIP_FIRST.pattern + ")*([" + re.escape(_WRAP_HYPHENS) + "])"
                         + _WRAP_JUNK
-                        + "(?:\r\n|[\n\r\v\f\x1c-\x1f\x85\u2028\u2029])" + _WRAP_JUNK + "(?=\\S)")   # \S, not \w: a combining mark or a symbol look-alike at the seam still wraps
+                        # \S, not \w: a combining mark or a symbol look-alike at the seam still wraps
+                        + "(?:\r\n|[\n\r\v\f\x1c-\x1f\x85\u2028\u2029])" + _WRAP_JUNK + "(?=\\S)")
 
 
 #: A web address: a scheme (`https://`, `ftp://`) or `www.`, up to white space or a bracket. Its words are

@@ -3,7 +3,9 @@ cannot be trusted. Drift (concepts.json disagrees with a replay of the log) exit
 row exits 2, after the normal output; `record` refuses to append to a damaged log."""
 import pytest
 
-from conftest import run
+from kenloop.core import learn as L
+
+from conftest import at, make_topic, run
 
 DISPLAYS = [("mastery", "t"), ("due", "t"), ("due",), ("board",), ("quiz", "t")]
 
@@ -72,3 +74,25 @@ def test_record_works_again_once_the_line_is_fixed(home, capsys):
     log = home / "topics" / "t" / "log.jsonl"
     log.write_text("".join(x for x in log.read_text().splitlines(True) if x.startswith('{"')))
     assert run(home, "record", "t", "d:b", "ok", capsys=capsys)[0] == 0
+
+
+# --- log rows removed by hand are a finding until accepted -------------------------------------------
+
+def test_log_rows_removed_by_hand_are_a_doctor_finding_until_accepted(cfg, home, monkeypatch, capsys):
+    """Removing log rows by hand and rebuilding left doctor clean: the history was gone without a trace."""
+    from kenloop import loop
+    make_topic(cfg, home, "net", ["a :: subnetting :: cidr", "a :: vlan :: tags"])
+    for d, c in (("2030-01-01", "a:subnetting"), ("2030-01-02", "a:vlan"), ("2030-01-03", "a:subnetting")):
+        at(monkeypatch, d)
+        L.record(cfg, "net", c, "ok", quiet=True)
+    p = home / "topics" / "net" / "log.jsonl"
+    p.write_text("".join(p.read_text().splitlines(keepends=True)[:-1]))
+    L.rebuild(cfg, "net")
+    capsys.readouterr()
+    assert loop.doctor(cfg) >= loop.DRIFT
+    assert "1 row(s) fewer" in capsys.readouterr().out
+    L.rebuild(cfg, "net", accept_shorter=True)
+    capsys.readouterr()
+    loop.doctor(cfg)
+    assert "fewer than it once did" not in capsys.readouterr().out
+

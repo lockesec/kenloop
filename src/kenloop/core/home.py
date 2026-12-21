@@ -4,15 +4,8 @@ All state lives in ONE directory you own, never inside the package:
 
     --home DIR  >  $KENLOOP_HOME  >  $XDG_DATA_HOME/kenloop  >  ~/.local/share/kenloop
 
-Layout (created by ``ken init``)::
-
-    config.toml        settings (below)
-    facts.md           what you actually hold — the only source of truth for claims
-    roles/<slug>/      one job posting each: meta.json, jd.txt, coverage.json
-    topics/<slug>/     one study topic each: topic.json, syllabus.md,
-                       questions.md, log.jsonl (the record), concepts.json (derived)
-    lexicons/          your own keyword packs (the package ships some too)
-    upskill.json       demand for skills you lack, across your roles (derived)
+The layout (every file and ledger) is documented once, in docs/commands.md "Your data";
+tests/test_ledgers.py checks that it names every ledger declared in core/ledger.py.
 
 ``KENLOOP_TODAY=YYYY-MM-DD`` fixes the date (tests and the demo use it).
 """
@@ -21,20 +14,17 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import json
+import math
 import os
 import re
 import sys
 import tempfile
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import NotEvaluable, UsageError
 from .names import SAFE_NAME, safe_name  # noqa: F401  (H.safe_name, H.SAFE_NAME)
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11
-    import tomli as tomllib  # type: ignore
 
 NAME = "kenloop"   # the product: package, data directory, version, user agent, prose
 PROG = "ken"       # the command, in every suggested command line
@@ -62,6 +52,15 @@ def today() -> _dt.date:
     return _dt.date.today()
 
 
+def parse_day_arg(s, flag: str) -> _dt.date:
+    """A date the user typed after `flag`, refused as a usage error unless it is YYYY-MM-DD. Whether a
+    future day is allowed is each caller's rule (an exam date must be ahead, a pass behind)."""
+    try:
+        return iso_date(s)
+    except ValueError as e:
+        raise UsageError(f"{flag} {s!r} is not YYYY-MM-DD") from e
+
+
 def resolve_home(flag: str | None = None) -> tuple[Path, str]:
     if flag:
         return Path(flag).expanduser(), "--home"
@@ -82,6 +81,18 @@ class Config:
     @property
     def topics(self) -> Path:
         return self.home / "topics"
+
+
+def cl(*args) -> list:
+    """A suggested command line as argv: the command, then its arguments."""
+    return [PROG, *args]
+
+
+def home_path(home: Path, s) -> Path:
+    """A path named in the config or a role's metadata: '~' expanded, absolute as is, else under the
+    home. (A path the user TYPES is career.jobs.user_path: the current directory comes first.)"""
+    p = Path(s).expanduser()
+    return p if p.is_absolute() else home / p
 
 
 def load_config(home: Path, how: str = "") -> Config:
@@ -242,3 +253,23 @@ def check_format(home: Path) -> None:
 
 def warn(msg: str) -> None:
     print(msg, file=sys.stderr)
+
+
+def print_json(data) -> None:
+    """A view's data as `--json` prints it: one document, keys in the view's order. Every character
+    past ASCII is escaped (``\\uXXXX``), so the document is lossless (a control or bidirectional
+    character a ledger holds parses back as itself) and nothing in it can drive the terminal: the
+    screen fence would otherwise replace those characters inside the strings."""
+    print(json.dumps(_finite(data), indent=1, ensure_ascii=True))
+
+
+def _finite(v):
+    """``v`` with every NaN or infinity made null: JSON has no such number (Python would print a bare
+    ``NaN`` that strict parsers refuse), and a value that is not a number is absent, not a measure."""
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    return v

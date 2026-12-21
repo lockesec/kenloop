@@ -7,7 +7,7 @@ from kenloop import certs
 from kenloop.core import learn as L
 from kenloop.core.errors import NOT_EVALUABLE, UsageError
 
-from conftest import run
+from conftest import at, make_topic, run
 
 SYLLABUS = """# Cert
 
@@ -107,3 +107,52 @@ def test_a_long_area_never_runs_into_its_score(cfg, cert, capsys):
     certs.record_assessment(cfg, "cert", "Vendor", ["net,crypto,cloud,net,crypto,cloud,net,crypto=60"])
     line = next(x for x in capsys.readouterr().out.splitlines() if "60%" in x)
     assert " 60%" in line
+
+
+# --- an area list written with commas ----------------------------------------------------------------
+
+def test_an_area_list_written_with_commas_gets_the_right_form(cfg, home, capsys):
+    """'--area a=90,b=85' said 'no such domain a=90'."""
+    make_topic(cfg, home, "c", ["a :: x :: y", "b :: z :: y"], outlets=("career",))
+    code, out = run(home, "cert", "assessment", "c", "--source", "s", "--area", "a=90,b=85", capsys=capsys)
+    assert code == 64 and "one --area per vendor area" in out.err and "no such domain" not in out.err
+
+
+# --- what the assessment record counts and refuses ---------------------------------------------------
+
+def test_cert_assessment_orphan_flags_are_refused(cfg, home, capsys):
+    make_topic(cfg, home, "net", ["a :: one :: x"])
+    code, out = run(home, "cert", "assessment", "net", "--overall", "80", capsys=capsys)
+    assert code == 64 and "--source" in out.err
+
+
+def test_the_assessment_record_counts_only_exam_like_answers(cfg, home, monkeypatch, capsys):
+    """The record's percent counted same-day repeats, hinted answers and read-throughs as right:
+    three misses, each followed by a right repeat the same day, read 50% where an exam reads 0%."""
+    from kenloop import certs
+    make_topic(cfg, home, "c", ["net :: Ports :: numbers"])
+    for d in ("2030-01-01", "2030-01-02", "2030-01-03"):
+        at(monkeypatch, d)
+        L.record(cfg, "c", "net:ports", "miss", quiet=True)
+        L.record(cfg, "c", "net:ports", "ok", quiet=True)               # a repeat: seen today
+    at(monkeypatch, "2030-01-04")
+    L.record(cfg, "c", "net:ports", "ok", hint_depth=2, quiet=True)     # hinted: not exam-like
+    L.record(cfg, "c", "net:ports", "ok", mode="learn", quiet=True)     # a read-through
+    capsys.readouterr()
+    certs.record_assessment(cfg, "c", "Vendor", ["net=0"])
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.strip().startswith("net"))
+    assert "0% of 3" in line and "agree" in line
+
+
+def test_the_assessment_counts_a_right_guess_as_right_as_the_exam_would(cfg, home, monkeypatch, capsys):
+    """The outside exam scores a right guess; the record's column does too
+    (credit elsewhere still treats a guess as no credit)."""
+    from kenloop import certs
+    make_topic(cfg, home, "c", ["net :: Ports :: numbers"])
+    for d in ("2030-01-01", "2030-01-02", "2030-01-03"):
+        at(monkeypatch, d)
+        L.record(cfg, "c", "net:ports", "ok", guess=True, quiet=True)
+    capsys.readouterr()
+    certs.record_assessment(cfg, "c", "Vendor", ["net=100"])
+    assert "100% of 3" in capsys.readouterr().out
+
